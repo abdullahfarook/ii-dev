@@ -159,6 +159,7 @@ watch)
         openwindow\>\>*)  # another app's window mapped onto a shown panel's workspace: move it out to the normal workspace
             IFS=, read -r addr ws class title <<<"${line#openwindow>>}"; p=${ws#special:}
             [ "$ws" != "$p" ] && is_panel "$p" || continue
+            [ -z "$class$title" ] && continue   # nameless window: an XWayland tooltip/hover popup (Teams), moving it closed the panel
             [ -n "$(app_class "$p")" ] && [ "$class" = "$(app_class "$p")" ] && continue   # the panel app's own popup
             hyprctl clients -j | jq -e --arg a "0x$addr" ".[] | select(.address == \$a) | select($(match "$p"))" >/dev/null && continue
             dest=$(hyprctl monitors -j | jq -r '.[] | select(.focused) | .activeWorkspace.id')
