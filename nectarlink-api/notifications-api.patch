@@ -1,8 +1,8 @@
 diff --git a/desktop/app/src/bridge/app.rs b/desktop/app/src/bridge/app.rs
-index faefe4b..90212fd 100644
+index c914b381..a123b31f 100644
 --- a/desktop/app/src/bridge/app.rs
 +++ b/desktop/app/src/bridge/app.rs
-@@ -1081,7 +1081,7 @@ fn refresh_wallpaper_colors(qt: CxxQtThread<qobject::AppController>) {
+@@ -1400,7 +1400,7 @@ fn refresh_wallpaper_colors(qt: CxxQtThread<qobject::AppController>) {
      }
  }
  
@@ -12,7 +12,7 @@ index faefe4b..90212fd 100644
      // old entry can share its name: the connected, most recently paired one
      // speaks for it, so its live colors (wallpaper, or the artwork playing) win.
 diff --git a/desktop/app/src/bridge/notifications.rs b/desktop/app/src/bridge/notifications.rs
-index 40818fe..7ad432c 100644
+index 134d036a..091834db 100644
 --- a/desktop/app/src/bridge/notifications.rs
 +++ b/desktop/app/src/bridge/notifications.rs
 @@ -2,7 +2,6 @@
@@ -20,10 +20,10 @@ index 40818fe..7ad432c 100644
  //! model, plus the commands QML runs on them.
  
 -use crate::i18n::tr;
- use std::pin::Pin;
- 
- use cxx_qt::{CxxQtType, Threading};
-@@ -159,23 +158,23 @@ pub mod qobject {
+ use std::{
+     collections::{HashMap, HashSet},
+     pin::Pin,
+@@ -180,23 +179,23 @@ pub mod qobject {
  
  /// A row: the notification plus what the UI needs to show it.
  #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +57,7 @@ index 40818fe..7ad432c 100644
  }
  
  #[derive(Default)]
-@@ -288,7 +287,7 @@ fn role_value(row: &Row, role: &str) -> QVariant {
+@@ -315,7 +314,7 @@ fn role_value(row: &Row, role: &str) -> QVariant {
      }
  }
  
@@ -66,7 +66,7 @@ index 40818fe..7ad432c 100644
      match rule {
          AppRule::Show => "show",
          AppRule::Quiet => "quiet",
-@@ -297,7 +296,7 @@ fn rule_name(rule: AppRule) -> &'static str {
+@@ -324,7 +323,7 @@ fn rule_name(rule: AppRule) -> &'static str {
  }
  
  /// The apps list for Settings (see the `apps` property).
@@ -75,16 +75,25 @@ index 40818fe..7ad432c 100644
      let mut apps: Vec<(&String, &String)> = s.app_names.iter().collect();
      apps.sort_by_key(|(app, name)| (name.to_lowercase(), (*app).clone()));
      serde_json::Value::from(
-@@ -343,7 +342,7 @@ fn make_row(
- /// Builds display rows from [`AppState`], keeping Live Updates ungrouped at the top
- /// and grouping regular notifications by `(device, app)` in order of each app's
- /// newest notification. Collapsed groups emit only their lead item (`group_index == 0`).
--fn build_rows(s: &AppState) -> Vec<Row> {
-+pub(crate) fn build_rows(s: &AppState) -> Vec<Row> {
-     let visible: Vec<&NotificationView> =
-         s.notifications.iter().filter(|view| s.app_rule(&view.notification.app) != AppRule::Hidden).collect();
+@@ -400,7 +399,7 @@ fn matches_search(s: &AppState, view: &NotificationView, query: &str) -> bool {
+ /// With a search, every notification is checked, including the older ones in
+ /// collapsed groups, and each match is its own row, in the same order. The
+ /// groups' expanded state isn't touched, so clearing the search restores it.
+-fn build_rows(s: &AppState, search: &str) -> Vec<Row> {
++pub(crate) fn build_rows(s: &AppState, search: &str) -> Vec<Row> {
+     let query = normalize_search(search);
+     let visible: Vec<&NotificationView> = visible(s).collect();
      let mut rows = Vec::with_capacity(visible.len());
-@@ -483,84 +482,15 @@ impl qobject::NotificationList {
+@@ -483,7 +482,7 @@ fn latest(s: &AppState) -> (String, String, String) {
+         .unwrap_or_default()
+ }
+ 
+-fn dismissible_for(s: &AppState, device: Option<DeviceId>) -> Vec<NotificationView> {
++pub(crate) fn dismissible_for(s: &AppState, device: Option<DeviceId>) -> Vec<NotificationView> {
+     s.notifications
+         .iter()
+         .filter(|n| {
+@@ -601,80 +600,15 @@ impl qobject::NotificationList {
      }
  
      pub fn dismiss(&self, device: &QString, key: &QString) {
@@ -142,18 +151,13 @@ index 40818fe..7ad432c 100644
  
      pub fn dismiss_all(&self, device: &QString) {
 -        let dev_str = String::from(device);
--        let Ok(dev_id) = dev_str.parse::<DeviceId>() else { return };
--        let views: Vec<NotificationView> = core_host::host().hub.read(|s| {
--            s.notifications
--                .iter()
--                .filter(|n| {
--                    n.device == dev_id
--                        && !n.notification.ongoing
--                        && s.app_rule(&n.notification.app) != AppRule::Hidden
--                })
--                .cloned()
--                .collect()
--        });
+-        let filter_dev = if dev_str.is_empty() {
+-            None
+-        } else {
+-            let Ok(dev_id) = dev_str.parse::<DeviceId>() else { return };
+-            Some(dev_id)
+-        };
+-        let views = core_host::host().hub.read(|s| dismissible_for(s, filter_dev));
 -        if views.is_empty() {
 -            return;
 -        }
@@ -163,20 +167,21 @@ index 40818fe..7ad432c 100644
 -        } else {
 -            tr!("Notifications", "Dismissed %1 notifications", count)
 -        };
--        let keys: Vec<String> = views.iter().map(|v| v.notification.key.clone()).collect();
+-        let targets: Vec<(String, String)> =
+-            views.iter().map(|v| (v.device.to_string(), v.notification.key.clone())).collect();
 -        core_host::host().hub.update(|s| s.record_dismissed(views, label));
--        for key in keys {
--            crate::notifications::dismiss(&dev_str, key);
+-        for (target_dev, key) in targets {
+-            crate::notifications::dismiss(&target_dev, key);
 -        }
 +        crate::notifications::dismiss_all_for(&String::from(device));
      }
  
      pub fn toggle_group(&self, app: &QString) {
 diff --git a/desktop/app/src/local_api.rs b/desktop/app/src/local_api.rs
-index 90c987c..fafb427 100644
+index e72590ed..595aa8b7 100644
 --- a/desktop/app/src/local_api.rs
 +++ b/desktop/app/src/local_api.rs
-@@ -45,6 +45,8 @@ pub const TOKEN_FILE_NAME: &str = "api-token.json";
+@@ -48,6 +48,8 @@ pub const TOKEN_FILE_NAME: &str = "api-token.json";
  
  const MAX_REQUEST_BYTES: usize = 256 * 1024;
  const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -185,7 +190,7 @@ index 90c987c..fafb427 100644
  
  /// Contents of `<data_dir>/api-token.json`.
  #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-@@ -241,7 +243,7 @@ pub async fn start_on_port(port: u16, token: String) -> std::io::Result<(SocketA
+@@ -249,7 +251,7 @@ pub async fn start_on_port(port: u16, token: String) -> std::io::Result<(SocketA
                      let expected_token = token.clone();
                      tokio::spawn(async move {
                          let _ = tokio::time::timeout(
@@ -194,7 +199,7 @@ index 90c987c..fafb427 100644
                              handle_connection(stream, &expected_token),
                          )
                          .await;
-@@ -389,7 +391,11 @@ async fn write_json_response(
+@@ -397,7 +399,11 @@ pub(crate) async fn write_json_response(
  }
  
  async fn handle_connection(mut stream: TcpStream, expected_token: &str) -> std::io::Result<()> {
@@ -207,7 +212,7 @@ index 90c987c..fafb427 100644
          return Ok(());
      };
  
-@@ -506,6 +512,11 @@ fn resolve_target_device(requested: Option<&str>) -> Option<DeviceId> {
+@@ -503,6 +509,11 @@ fn resolve_target_device(requested: Option<&str>) -> Option<DeviceId> {
  }
  
  async fn route_request(req: HttpRequest) -> (u16, &'static str, Value) {
@@ -220,11 +225,11 @@ index 90c987c..fafb427 100644
          ("GET", "/v1/devices") => handle_get_devices(),
          ("POST", "/v1/send") => handle_post_send(&req.body).await,
 diff --git a/desktop/app/src/main.rs b/desktop/app/src/main.rs
-index 3b389b4..8754430 100644
+index 12338521..348ae298 100644
 --- a/desktop/app/src/main.rs
 +++ b/desktop/app/src/main.rs
-@@ -35,6 +35,7 @@ mod messages;
- mod mirror;
+@@ -49,6 +49,7 @@ mod mirror;
+ mod new_settings;
  mod notification_store;
  mod notifications;
 +mod notifications_api;
@@ -232,7 +237,7 @@ index 3b389b4..8754430 100644
  mod palette;
  mod pc_audio_stream;
 diff --git a/desktop/app/src/notifications.rs b/desktop/app/src/notifications.rs
-index 94cb914..f6b0c48 100644
+index 591fcc79..ab1adc10 100644
 --- a/desktop/app/src/notifications.rs
 +++ b/desktop/app/src/notifications.rs
 @@ -18,7 +18,7 @@ use nectarlink_core::{DeviceId, Error, NodeEvent, Notification};
@@ -244,7 +249,7 @@ index 94cb914..f6b0c48 100644
      win::toast::{self, Toast, ToastEvent},
  };
  
-@@ -568,6 +568,86 @@ pub fn dismiss(device: &str, key: String) {
+@@ -726,6 +726,83 @@ pub fn dismiss(device: &str, key: String) {
      });
  }
  
@@ -298,20 +303,16 @@ index 94cb914..f6b0c48 100644
 +    }
 +}
 +
-+/// Dismisses every notification of a phone that can be dismissed ("Clear all", with Undo).
++/// Dismisses every notification that can be dismissed ("Clear all", with Undo),
++/// of one phone, or of all of them when `device` is empty.
 +pub fn dismiss_all_for(device: &str) {
-+    let Ok(dev_id) = device.parse::<DeviceId>() else { return };
-+    let views: Vec<NotificationView> = core_host::host().hub.read(|s| {
-+        s.notifications
-+            .iter()
-+            .filter(|n| {
-+                n.device == dev_id
-+                    && !n.notification.ongoing
-+                    && s.app_rule(&n.notification.app) != AppRule::Hidden
-+            })
-+            .cloned()
-+            .collect()
-+    });
++    let filter = if device.is_empty() {
++        None
++    } else {
++        let Ok(dev_id) = device.parse::<DeviceId>() else { return };
++        Some(dev_id)
++    };
++    let views = core_host::host().hub.read(|s| crate::bridge::notifications::dismissible_for(s, filter));
 +    if views.is_empty() {
 +        return;
 +    }
@@ -321,10 +322,11 @@ index 94cb914..f6b0c48 100644
 +    } else {
 +        tr!("Notifications", "Dismissed %1 notifications", count)
 +    };
-+    let keys: Vec<String> = views.iter().map(|v| v.notification.key.clone()).collect();
++    let targets: Vec<(String, String)> =
++        views.iter().map(|v| (v.device.to_string(), v.notification.key.clone())).collect();
 +    core_host::host().hub.update(|s| s.record_dismissed(views, label));
-+    for key in keys {
-+        dismiss(device, key);
++    for (target, key) in targets {
++        dismiss(&target, key);
 +    }
 +}
 +
@@ -333,7 +335,7 @@ index 94cb914..f6b0c48 100644
      let (Ok(device), Some(node)) = (device.parse::<DeviceId>(), core_host::node()) else { return };
 diff --git a/desktop/app/src/notifications_api.rs b/desktop/app/src/notifications_api.rs
 new file mode 100644
-index 0000000..791fff2
+index 00000000..d5c7eac9
 --- /dev/null
 +++ b/desktop/app/src/notifications_api.rs
 @@ -0,0 +1,571 @@
@@ -485,7 +487,7 @@ index 0000000..791fff2
 +                )
 +            });
 +            (
-+                build_rows(s),
++                build_rows(s, ""),
 +                s.last_dismissed_label.clone(),
 +                s.history_enabled,
 +                online,
@@ -909,10 +911,10 @@ index 0000000..791fff2
 +    }
 +}
 diff --git a/docs/api.md b/docs/api.md
-index b24267b..dc02fb3 100644
+index cdb34192..24a424cc 100644
 --- a/docs/api.md
 +++ b/docs/api.md
-@@ -249,6 +249,58 @@ separated by newlines) or the link.
+@@ -314,6 +314,58 @@ answer within 5 seconds leaves its SMS out.
  
  ---
  
