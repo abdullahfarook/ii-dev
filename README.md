@@ -2,6 +2,7 @@
 
 Personal tweaks on top of the illogical-impulse (end-4) Hyprland + Quickshell dotfiles.
 This repo is the source of truth; `install.sh` in each folder applies it to the live config.
+See [`INSTALLED-APPS.md`](INSTALLED-APPS.md) for every third-party app / runtime / lib installed by hand, with its install command.
 
 | Folder | What it does | Applies to |
 |---|---|---|
