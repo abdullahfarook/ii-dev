@@ -347,6 +347,47 @@ Item {
                             }
                         }
 
+                        Row { // window toggles: float/tile and always-on-top
+                            visible: dragArea.containsMouse || floatBtn.hovered || topBtn.hovered
+                            anchors { top: parent.top; left: parent.left; topMargin: 4; leftMargin: 4 }
+                            spacing: 4
+                            Repeater {
+                                model: [ { id: "floatBtn", icon: "picture_in_picture", on: "floating", tip: "Float / Tile", act: "float" },
+                                         { id: "topBtn", icon: "vertical_align_top", on: "pinned", tip: "Always on top (all workspaces)", act: "pin" } ]
+                                delegate: RippleButton {
+                                    required property var modelData
+                                    id: tb
+                                    property bool isOn: !!window.windowData?.[modelData.on]
+                                    implicitWidth: 22; implicitHeight: 22
+                                    buttonRadius: Appearance.rounding.full
+                                    toggled: isOn
+                                    colBackground: Appearance.colors.colSurfaceContainerHigh
+                                    colBackgroundHover: Appearance.colors.colSurfaceContainerHighestHover
+                                    colBackgroundToggled: Appearance.colors.colSecondaryContainer
+                                    colBackgroundToggledHover: Appearance.colors.colSecondaryContainerHover
+                                    colRipple: Appearance.colors.colSurfaceContainerHighestActive
+                                    colRippleToggled: Appearance.colors.colSecondaryContainerActive
+                                    onHoveredChanged: { if (modelData.id === "floatBtn") floatBtn.hovered = hovered; else topBtn.hovered = hovered }
+                                    onClicked: {
+                                        const a = `address:${window.windowData.address}`
+                                        if (modelData.act === "float") Hyprland.dispatch(`hl.dsp.window.float({action = "toggle", window = "${a}"})`)
+                                        else Hyprland.dispatch(`hl.dsp.window.pin({window = "${a}"})`)
+                                    }
+                                    contentItem: MaterialSymbol {
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: modelData.icon
+                                        fill: tb.isOn ? 1 : 0
+                                        iconSize: 14
+                                        color: tb.isOn ? Appearance.colors.colOnSecondaryContainer : Appearance.colors.colOnSurfaceVariant
+                                    }
+                                    StyledToolTip { text: Translation.tr(modelData.tip) }
+                                }
+                            }
+                            QtObject { id: floatBtn; property bool hovered: false }
+                            QtObject { id: topBtn; property bool hovered: false }
+                        }
+
                         StyledToolTip {
                             extraVisibleCondition: false
                             alternativeVisibleCondition: dragArea.containsMouse && !window.Drag.active
