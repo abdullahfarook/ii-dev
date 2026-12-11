@@ -68,18 +68,37 @@ FocusScope {
     component Chip: RippleButton {
         id: chip
         property string label
+        property int count: -1               // optional dimmed count after the name
         property bool active: false
-        implicitHeight: 26
-        implicitWidth: chipText.implicitWidth + 20
+        implicitHeight: 28
+        implicitWidth: chipRow.implicitWidth + 24
         buttonRadius: Appearance.rounding.full
         colBackground: active ? Appearance.colors.colSecondaryContainer : Appearance.colors.colLayer2
         colBackgroundHover: active ? Appearance.colors.colSecondaryContainerHover : Appearance.colors.colLayer2Hover
-        contentItem: StyledText {
-            id: chipText
-            horizontalAlignment: Text.AlignHCenter
-            text: chip.label
-            font.pixelSize: Appearance.font.pixelSize.smaller
-            color: chip.active ? Appearance.colors.colOnSecondaryContainer : Appearance.colors.colOnLayer2
+        contentItem: Row {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 6
+            StyledText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: chip.label
+                font.pixelSize: Appearance.font.pixelSize.smaller
+                font.weight: chip.active ? Font.DemiBold : Font.Normal
+                color: chip.active ? Appearance.colors.colOnSecondaryContainer : Appearance.colors.colOnLayer2
+            }
+            Rectangle {   // count badge
+                visible: chip.count >= 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(18, badgeText.implicitWidth + 10); height: 18; radius: 9
+                color: chip.active ? Qt.rgba(1, 1, 1, 0.18) : Appearance.colors.colLayer1
+                StyledText {
+                    id: badgeText
+                    anchors.centerIn: parent
+                    text: chip.count
+                    font.pixelSize: Appearance.font.pixelSize.smallest
+                    color: chip.active ? Appearance.colors.colOnSecondaryContainer : Appearance.colors.colSubtext
+                }
+            }
         }
     }
     component Field: Rectangle {
@@ -250,18 +269,32 @@ FocusScope {
                 Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                 Layout.fillWidth: true
                 spacing: 4
-            Flow {
+            Flickable {   // one scrollable row (wheel or drag) instead of a tall wrapped block
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                spacing: 4
-                Chip { label: qsTr("All") + " · " + pn.store.count; active: pn.appFilter === ""; onClicked: pn.appFilter = "" }
-                Repeater {
-                    model: pn.store.appList
-                    delegate: Chip {
-                        required property var modelData
-                        label: modelData.name + " · " + modelData.count
-                        active: pn.appFilter === modelData.app
-                        onClicked: pn.appFilter = pn.appFilter === modelData.app ? "" : modelData.app
+                implicitHeight: 28
+                contentWidth: chipsRow.implicitWidth
+                contentHeight: 28
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: (e) => parent.contentX = Math.max(0, Math.min(parent.contentWidth - parent.width, parent.contentX - (e.angleDelta.y + e.angleDelta.x) / 2))
+                }
+                Row {
+                    id: chipsRow
+                    spacing: 6
+                    Chip { label: qsTr("All"); count: pn.store.count; active: pn.appFilter === ""; onClicked: pn.appFilter = "" }
+                    Repeater {
+                        model: pn.store.appList
+                        delegate: Chip {
+                            required property var modelData
+                            label: modelData.name
+                            count: modelData.count
+                            active: pn.appFilter === modelData.app
+                            onClicked: pn.appFilter = pn.appFilter === modelData.app ? "" : modelData.app
+                        }
                     }
                 }
             }
