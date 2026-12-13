@@ -19,6 +19,8 @@ To add a new entry, follow [Adding a new app](#adding-a-new-app) at the bottom (
 | gitleaks | secret scanner | `sudo pacman -S gitleaks` |
 | osv-scanner | dependency vulnerability scanner | `sudo pacman -S osv-scanner` |
 | cage | kiosk compositor (headless widget tests) | `sudo pacman -S cage` |
+| wine, wine-mono, wine-gecko, winetricks | run Windows .exe installers and apps (added 2026-12-12) | `pkexec pacman -S wine wine-mono wine-gecko winetricks` |
+| innoextract | list/unpack Inno Setup installers without running them (added 2026-12-12) | `pkexec pacman -S innoextract` |
 | satty | screenshot editor (snip-edit widget) | `sudo pacman -S satty` |
 | docker, docker-compose | containers | `sudo pacman -S docker docker-compose` |
 | nvidia-container-toolkit | GPU in containers | `sudo pacman -S nvidia-container-toolkit` |
