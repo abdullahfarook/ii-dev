@@ -13,7 +13,7 @@ FocusScope {
     id: pn
     required property var store
     signal closeRequested()
-    property string mode: "list"           // list | history | rules
+    property string mode: "list"           // list | history | rules | chat
     property string appFilter: ""           // "" = all apps, else a package name
     property string rulesApp: ""            // rules view opened from a card's "...": only that app
     property string rulesAppName: ""
@@ -22,6 +22,7 @@ FocusScope {
     property alias feedList: feedView
     property alias historyList: histView
     property alias historySearchInput: histField.input
+    property alias chatViewItem: chatView
 
     readonly property bool filtering: appFilter !== ""
 
@@ -40,7 +41,8 @@ FocusScope {
     function matches(app) { return appFilter === "" || app === appFilter }
     function openRules(app, name) { rulesApp = app || ""; rulesAppName = name || ""; store.loadRules(); mode = "rules" }
     function back() { if (lightbox !== "") lightbox = ""; else mode = "list" }
-    onModeChanged: { if (mode === "history") store.loadHistory(""); else if (mode === "rules") store.loadRules() }
+    onModeChanged: { store.chatActive = mode === "chat"; if (mode === "history") store.loadHistory(""); else if (mode === "rules") store.loadRules() }
+    Component.onDestruction: store.chatActive = false
     Component.onCompleted: {
         if (store.pendingSheet === "rules") { store.pendingSheet = ""; openRules("", "") }
         keyScope.forceActiveFocus()
@@ -128,6 +130,7 @@ FocusScope {
         // Esc: the picture, then a view back to the list, then the search, then (falls through to WidgetBase) the panel
         Keys.onEscapePressed: event => {
             if (pn.lightbox !== "") pn.lightbox = ""
+            else if (pn.mode === "chat" && chatView.handleEscape()) {}
             else if (pn.mode !== "list") pn.mode = "list"
             else if (pn.appFilter !== "") pn.appFilter = ""
             else event.accepted = false
@@ -190,7 +193,8 @@ FocusScope {
                     spacing: 3
                     StyledText {
                         Layout.fillWidth: true
-                        text: pn.mode === "history" ? qsTr("Notification history")
+                        text: pn.mode === "chat" ? qsTr("Chat")
+                            : pn.mode === "history" ? qsTr("Notification history")
                             : pn.mode === "rules" ? (pn.rulesApp !== "" ? qsTr("%1 notifications").arg(pn.rulesAppName) : qsTr("App rules"))
                             : pn.store.phoneName !== "" ? pn.store.phoneName : qsTr("Phone notifications")
                         font.pixelSize: Appearance.font.pixelSize.larger
@@ -201,7 +205,8 @@ FocusScope {
                     StyledText {
                         visible: pn.mode !== "list"
                         Layout.fillWidth: true
-                        text: pn.mode === "history" ? (pn.store.historyTotal > 0 ? qsTr("Dismissed in the last 24 hours") : qsTr("No recent notifications"))
+                        text: pn.mode === "chat" ? (pn.store.phoneName !== "" ? qsTr("With %1").arg(pn.store.phoneName) : "")
+                            : pn.mode === "history" ? (pn.store.historyTotal > 0 ? qsTr("Dismissed in the last 24 hours") : qsTr("No recent notifications"))
                             : pn.mode === "rules" ? qsTr("What each app's notifications do on this PC")
                             : ""
                         font.pixelSize: Appearance.font.pixelSize.smaller
@@ -253,6 +258,7 @@ FocusScope {
                 Layout.fillWidth: true
                 spacing: 2
                 IconBtn { symbol: "screen_share"; tip: qsTr("Mirror screen"); enabled: pn.store.phoneOnline; onClicked: pn.store.quick("mirror") }
+                IconBtn { symbol: "chat"; tip: qsTr("Chat with the phone"); onClicked: pn.mode = "chat" }
                 IconBtn { symbol: "send"; tip: qsTr("Send files"); enabled: pn.store.phoneOnline; onClicked: pn.store.quick("send-files") }
                 IconBtn { symbol: pn.store.doneAction === "send-clipboard" ? "check" : "content_paste_go"; tip: qsTr("Send clipboard"); enabled: pn.store.phoneOnline; onClicked: pn.store.quick("send-clipboard") }
                 IconBtn { symbol: pn.store.doneAction === "ring" ? "check" : "notifications_active"; tip: qsTr("Find phone"); enabled: pn.store.phoneOnline; onClicked: pn.store.quick("ring") }
@@ -412,6 +418,16 @@ FocusScope {
                 }
             }
 
+            // ---- chat ----
+            PhoneChatView {
+                id: chatView
+                visible: pn.mode === "chat"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                store: pn.store
+                onOpenPicture: url => pn.lightbox = url
+            }
+
             // ---- history ----
             Field {
                 id: histField
@@ -487,6 +503,7 @@ FocusScope {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 text: pn.mode === "list" ? qsTr("Reply, act and dismiss right here · Esc closes")
+                    : pn.mode === "chat" ? qsTr("Enter sends · Esc goes back")
                     : pn.mode === "history" ? qsTr("Esc goes back")
                     : qsTr("Esc goes back")
                 font.pixelSize: Appearance.font.pixelSize.smallest

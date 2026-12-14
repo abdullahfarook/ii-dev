@@ -21,6 +21,30 @@ EXTRA=[ n("t2","com.telegram","Telegram","Sara","call me",when=now-400000,groupC
         n("t3","com.telegram","Telegram","Group chat","3 new messages",when=now-500000,groupCount=3,groupIndex=2,groupExpanded=True)]
 STATE=dict(rev=1,expanded=False,items=copy.deepcopy(ITEMS),undo="",last=[],rules={"com.whatsapp":"show","com.telegram":"show","com.google":"show"})
 LOCK=threading.Condition()
+# ---- chat: notes and files (timestamps in seconds, oldest first), like /v1/chat ----
+import os, zlib, struct
+def _png(path,w=320,h=200):
+    raw=b"".join(b"\x00"+bytes((int(255*x/w),int(255*y/h),160) [i%3] for x in range(w) for i in range(3)) for y in range(h))
+    def ch(t,d): c=struct.pack(">I",len(d))+t+d; return c+struct.pack(">I",zlib.crc32(t+d)&0xffffffff)
+    open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ch(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+ch(b"IDAT",zlib.compress(raw))+ch(b"IEND",b""))
+PIC=os.path.join(os.path.dirname(os.path.abspath(LOG)),"mock","pic.png")
+try: os.makedirs(os.path.dirname(PIC),exist_ok=True); _png(PIC)
+except Exception: pass
+_t=int(time.time())
+def note(i,text,incoming,ago): return dict(entryId=str(i),kind="note",noteId="n%d"%i,text=text,incoming=incoming,timestamp=_t-ago,title="",size="",thumbUrl="",media="",mediaUrl="",path="",itemCount=1,canOpen=False)
+CHAT=dict(rev=1,next=100,items=[
+ note(1,"hi",True,86400*3),
+ note(2,"Can you open the doc I sent yesterday?",True,86400*3-60),
+ dict(entryId="50",kind="file",noteId="",text="",incoming=False,timestamp=_t-86400*2,title="ico.png",size="8 KB",thumbUrl="",media="image",mediaUrl="file://"+PIC,path=PIC,itemCount=1,canOpen=True),
+ dict(entryId="51",kind="file",noteId="",text="",incoming=True,timestamp=_t-86400*2+30,title="Screenshot_20261111_125011_Facebook.jpg",size="324 KB",thumbUrl="",media="",mediaUrl="",path="/tmp/none.jpg",itemCount=1,canOpen=True),
+ note(3,"hi",False,86400+3600),
+ note(4,"A longer note to see how the bubble wraps when the text does not fit on one line of the panel, with a second sentence.",False,7200),
+ note(5,"Got it, thanks!",True,600),
+])
+def chat_json():
+    return dict(ok=True,revision=CHAT["rev"],device=DEV,deviceName="Mock Phone",online=True,supported=True,hasMore=False,items=copy.deepcopy(CHAT["items"]))
+def chat_bump():
+    with LOCK: CHAT["rev"]+=1; LOCK.notify_all()
 def feed():
     items=[]
     for it in STATE["items"]:
@@ -46,6 +70,11 @@ class H(BaseHTTPRequestHandler):
             if wait and since==STATE["rev"]:
                 with LOCK: LOCK.wait_for(lambda:STATE["rev"]!=since,timeout=min(wait,55))
             return self.send(feed())
+        if u.path=="/v1/chat":
+            since=int(q.get("since",["0"])[0]); wait=int(q.get("wait",["0"])[0])
+            if wait and since==CHAT["rev"]:
+                with LOCK: LOCK.wait_for(lambda:CHAT["rev"]!=since,timeout=min(wait,55))
+            return self.send(chat_json())
         if u.path=="/v1/notifications/history":
             qq=(q.get("q",[""])[0]).lower()
             h=[dict(deviceId=DEV,deviceName="Mock Phone",key="h%d"%i,app="com.whatsapp",appName="WhatsApp",title="Old %d"%i,text="dismissed message %d"%i,sub="",when=now-3600000*(i+1),removedAt=now-1000*i,iconUrl="") for i in range(6)]
@@ -63,6 +92,18 @@ class H(BaseHTTPRequestHandler):
         ln=int(self.headers.get("Content-Length","0")); body=self.rfile.read(ln).decode() if ln else "{}"
         with open(LOG,"a") as f: f.write(json.dumps(dict(path=self.path,body=json.loads(body or "{}")))+"\n")
         p=self.path; b=json.loads(body or "{}")
+        if p.startswith("/v1/chat/"):
+            if p.endswith("/_incoming"):   # test only: the phone sent a note
+                CHAT["next"]+=1; CHAT["items"].append(note(CHAT["next"],b.get("text","incoming"),True,0)); chat_bump(); return self.send(dict(ok=True))
+            if p.endswith("/send"):
+                if b.get("text","").strip()=="FAIL": return self.send(dict(ok=False,error="not_sent",text=b["text"]),502)
+                CHAT["next"]+=1; CHAT["items"].append(note(CHAT["next"],b.get("text",""),False,0))
+            elif p.endswith("/edit"):
+                for i in CHAT["items"]:
+                    if i["noteId"]==b.get("noteId") and not i["incoming"]: i["text"]=b.get("text","")
+            elif p.endswith("/delete"):
+                CHAT["items"]=[i for i in CHAT["items"] if i["noteId"]!=b.get("noteId")]
+            chat_bump(); return self.send(dict(ok=True))
         if p.endswith("/toggle-group"): STATE["expanded"]=not STATE["expanded"]
         elif p.endswith("/dismiss"):
             gone=[i for i in STATE["items"] if i["key"]==b.get("key") and not i["ongoing"]]

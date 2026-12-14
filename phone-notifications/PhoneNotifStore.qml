@@ -209,6 +209,93 @@ Item {
     }
     Timer { interval: 60000; repeat: true; running: root.connected; onTriggered: root.refreshPhone() }
 
+
+    // ---- the chat with the phone (notes and files): polled only while the panel shows it ----
+    property bool chatActive: false     // the Chat view is shown (set by the panel)
+    property int chatRev: 0
+    property bool chatSupported: true   // the phone's app takes chat notes
+    property bool chatHasMore: false
+    property bool chatApiMissing: false // NectarLink answers but is a build without /v1/chat
+    property bool chatSending: false
+    property int chatLimit: 100
+    signal chatSendFailed(string text)
+    ListModel { id: chatModel }
+    readonly property alias chat: chatModel
+    function flatChat(it, prev) {
+        return { "uid": it.entryId, "kind": it.kind, "noteId": it.noteId, "text": it.text, "incoming": it.incoming, "timestamp": it.timestamp,
+                 "prev": prev, "title": it.title, "size": it.size, "thumbUrl": it.thumbUrl, "media": it.media, "mediaUrl": it.mediaUrl,
+                 "path": it.path, "canOpen": it.canOpen === true };
+    }
+    function applyChat(j) {
+        chatRev = j.revision;
+        chatSupported = j.supported !== false;
+        chatHasMore = j.hasMore === true;
+        syncModel(chatModel, j.items.map((it, i) => flatChat(it, i > 0 ? j.items[i - 1].timestamp : 0)), r => r.uid);
+    }
+    function pollChat() {
+        if (!chatActive || chatProc.running) return;
+        chatProc.polled = Date.now();
+        chatProc.command = [helper, "chat", String(chatRev), String(chatLimit)];
+        chatProc.running = true;
+    }
+    Process {
+        id: chatProc
+        property double polled: 0
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let j = null;
+                try { j = JSON.parse(text); } catch (e) { j = null; }
+                root.chatApiMissing = !!(j && !j.ok && j.error === "not_found");
+                if (j && j.ok) {
+                    root.applyChat(j);
+                    chatRetry.interval = Date.now() - chatProc.polled < 300 ? 1000 : 10;
+                } else {
+                    if (!j || j.error === "offline") { chatModel.clear(); root.chatRev = 0; }
+                    chatRetry.interval = 5000;
+                }
+                chatRetry.restart();
+            }
+        }
+        onExited: code => { if (code !== 0 && !chatRetry.running) { chatRetry.interval = 5000; chatRetry.restart(); } }
+    }
+    Timer { id: chatRetry; interval: 10; onTriggered: root.pollChat() }
+    onChatActiveChanged: { if (chatActive) { chatRev = 0; pollChat(); } else chatRetry.stop(); }
+    function loadMoreChat() { if (chatHasMore) { chatLimit += 100; chatRev = 0; pollChat(); } }
+    function sendChat(text) {
+        const t = (text || "").trim();
+        if (t.length === 0 || chatSending) return;
+        chatSending = true;
+        sendProc.sent = t;
+        sendProc.command = [helper, "chat-post", "send", JSON.stringify({ "text": t })];
+        sendProc.running = true;
+    }
+    Process {
+        id: sendProc
+        property string sent: ""
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let j = null;
+                try { j = JSON.parse(text); } catch (e) { j = null; }
+                root.chatSending = false;
+                if (!(j && j.ok)) {
+                    root.chatSendFailed(sendProc.sent);
+                    root.noticeOk = false;
+                    root.notice = j && j.error === "offline" ? "NectarLink is not running" : "The note was not sent";
+                    noticeTimer.restart();
+                } else { root.chatRev = 0; root.pollChat(); }
+            }
+        }
+    }
+    function editChat(noteId, text) { post2("chat-post", "edit", { "noteId": noteId, "text": text }); }
+    function deleteChat(noteId) {
+        post2("chat-post", "delete", { "noteId": noteId });
+        for (let i = chatModel.count - 1; i >= 0; i--) if (chatModel.get(i).noteId === noteId) chatModel.remove(i);
+    }
+    function post2(cmd, path, obj) { Quickshell.execDetached([helper, cmd, path, JSON.stringify(obj)]); }
+    function chatAttach() { if (!attachProc.running) attachProc.running = true; }   // choose files, they go to the phone (the panel stays open)
+    Process { id: attachProc; command: [root.helper, "send-files"] }
+    function openFile(path) { if (path) Quickshell.execDetached(["xdg-open", path]); }
+
     // ---- history and rules (fetched on demand) ----
     function loadHistory(q) {
         historyQuery = q || "";

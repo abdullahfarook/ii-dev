@@ -44,6 +44,21 @@ ShellRoot {
             function rules(): void { pn.openRules("", "") }
             function chip(label: string): bool { return win.click(pn, it => it.label !== undefined && it.label.indexOf(label) === 0 && typeof it.clicked === "function") }
             function image(i: int): void { pn.lightbox = win.card(i).imageUrl }
+            function chat(): void { pn.mode = "chat" }
+            function chatState(): string {
+                const L = pn.chatViewItem.listView
+                return JSON.stringify({ mode: pn.mode, active: st.chatActive, rev: st.chatRev, count: st.chat.count, supported: st.chatSupported, editId: pn.chatViewItem.editId,
+                    text: pn.chatViewItem.input.text, atEnd: L.nearEnd, following: L.following, contentH: L.contentHeight, h: L.height,
+                    last: st.chat.count > 0 ? st.chat.get(st.chat.count - 1).text : "",
+                    notes: Array.from({ length: st.chat.count }, (_, i) => st.chat.get(i).kind + ":" + st.chat.get(i).text.substring(0, 24) + ":" + (st.chat.get(i).incoming ? "in" : "out")) })
+            }
+            function chatScrollTop(): void { const L = pn.chatViewItem.listView; L.positionViewAtBeginning(); L.evaluate() }
+            function chatScrollEnd(): void { const L = pn.chatViewItem.listView; L.positionViewAtEnd(); L.evaluate() }
+            function chatType(text: string): void { pn.chatViewItem.input.text = text }
+            function chatSend(): void { pn.chatViewItem.sendNow() }
+            function chatEditLast(): void { for (let i = st.chat.count - 1; i >= 0; i--) { const r = st.chat.get(i); if (r.kind === "note" && !r.incoming) { pn.chatViewItem.startEdit(r.noteId, r.text); return } } }
+            function chatDeleteLast(): void { for (let i = st.chat.count - 1; i >= 0; i--) { const r = st.chat.get(i); if (r.kind === "note" && !r.incoming) { st.deleteChat(r.noteId); return } } }
+            function chatEsc(): bool { return pn.chatViewItem.handleEscape() }
             function back(): void { pn.mode = "list"; pn.lightbox = "" }
         }
     }

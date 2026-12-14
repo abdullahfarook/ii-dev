@@ -6,6 +6,8 @@
 #   phone-notifications.sh rules            per-app rules and the history switch
 #   phone-notifications.sh post PATH [JSON] POST to /v1/notifications/PATH
 #   phone-notifications.sh mirror|ring|send-clipboard|send-files   the phone's quick actions (Mirror screen, Find phone, Send clipboard, Send files)
+#   phone-notifications.sh chat [SINCE] [LIMIT]  the chat with the phone (notes and files, oldest first); with SINCE (not 0) it waits for news
+#   phone-notifications.sh chat-post PATH JSON   POST to /v1/chat/PATH (send, edit, delete)
 #   phone-notifications.sh theme            NectarLink's theme (settings, wallpaper colors)
 #   phone-notifications.sh devices          paired phones (battery, online)
 #   phone-notifications.sh start            start NectarLink in the tray (no window) if it is not running
@@ -58,6 +60,10 @@ case "${1:-}" in
     files=$(kdialog --title "Send files to phone" --getopenfilename "$HOME" --multiple --separate-output 2>/dev/null) || exit 0
     [ -n "$files" ] || exit 0
     api POST "/v1/send" "$(printf '%s\n' "$files" | jq -R . | jq -sc '{paths: .}')" ;;
+  chat) # long poll like the feed: SINCE is the revision last seen
+    lim="${3:-100}"
+    if [ -n "${2:-}" ] && [ "${2:-0}" != "0" ]; then api GET "/v1/chat?limit=$lim&since=$2&wait=50" "" 65; else api GET "/v1/chat?limit=$lim" "" 10; fi ;;
+  chat-post) body="${3:-}"; [ -n "$body" ] || body="{}"; api POST "/v1/chat/${2#/}" "$body" "" ;;
   theme) api GET "/v1/notifications/theme" ;;
   post) body="${3:-}"; [ -n "$body" ] || body="{}"; api POST "/v1/notifications/${2#/}" "$body" ;;
   copy) printf '%s' "${2:-}" | wl-copy ;;
@@ -87,5 +93,5 @@ case "${1:-}" in
   start-window) # like start, but with the window
     if [ -x "$BIN_PATCHED" ]; then setsid nohup "$BIN_PATCHED" >/dev/null 2>&1 < /dev/null &
     elif [ -x "$BIN_APPIMAGE" ]; then setsid nohup "$BIN_APPIMAGE" >/dev/null 2>&1 < /dev/null & fi ;;
-  *) echo "usage: $0 feed|history|rules|theme|devices|post|copy|start|open|mirror|ring|send-clipboard|send-files" >&2; exit 2 ;;
+  *) echo "usage: $0 feed|history|rules|chat|chat-post|theme|devices|post|copy|start|open|mirror|ring|send-clipboard|send-files" >&2; exit 2 ;;
 esac

@@ -11,6 +11,53 @@ index c914b381..a123b31f 100644
      // One entry per name. When a phone was paired again (reinstalled, reset), an
      // old entry can share its name: the connected, most recently paired one
      // speaks for it, so its live colors (wallpaper, or the artwork playing) win.
+diff --git a/desktop/app/src/bridge/chat.rs b/desktop/app/src/bridge/chat.rs
+index ec6a6ed6..46965f04 100644
+--- a/desktop/app/src/bridge/chat.rs
++++ b/desktop/app/src/bridge/chat.rs
+@@ -503,6 +503,42 @@ impl qobject::ChatModel {
+     }
+ }
+ 
++/// The chat with `peer` for the local API (`/v1/chat`): its notes and
++/// attachments oldest first as JSON, and whether older ones exist.
++pub(crate) fn api_items(peer: DeviceId, limit: u32) -> Option<(Vec<serde_json::Value>, bool)> {
++    let node = core_host::node()?;
++    let (entries, has_more) = read_chat(&node, peer, limit);
++    let items = build_rows(&entries)
++        .iter()
++        .map(|r| {
++            let e = &r.entry;
++            let a = r.attachment.as_ref();
++            json!({
++                "entryId": e.id.to_string(),
++                "kind": r.kind(),
++                "noteId": r.note_id,
++                "text": if a.is_some() { "" } else { e.detail.as_str() },
++                "incoming": e.incoming,
++                "timestamp": e.timestamp,
++                "title": a.map_or("", |a| a.title.as_str()),
++                "size": a.map_or("", |a| a.size.as_str()),
++                "thumbUrl": a.map_or("", |a| a.thumb_url.as_str()),
++                "media": a.map_or("", |a| a.media),
++                "mediaUrl": a.map_or("", |a| a.media_url.as_str()),
++                "path": a.map_or("", |a| a.primary_path.as_str()),
++                "itemCount": a.map_or(1, |a| a.item_count),
++                "canOpen": a.is_some_and(|a| a.can_open),
++            })
++        })
++        .collect();
++    Some((items, has_more))
++}
++
++/// Whether the app on `peer` takes chat notes.
++pub(crate) fn api_supported(peer: DeviceId) -> bool {
++    core_host::node().is_some_and(|node| node.peer_offers(peer, nectarlink_protocol::messages::chat::CAP))
++}
++
+ /// The pictures among `rows` that show in place, oldest first, as JSON for the viewer.
+ fn pictures_json(rows: &[Row]) -> String {
+     let pictures: Vec<_> = rows
 diff --git a/desktop/app/src/bridge/notifications.rs b/desktop/app/src/bridge/notifications.rs
 index 134d036a..091834db 100644
 --- a/desktop/app/src/bridge/notifications.rs
@@ -177,8 +224,223 @@ index 134d036a..091834db 100644
      }
  
      pub fn toggle_group(&self, app: &QString) {
+diff --git a/desktop/app/src/chat_api.rs b/desktop/app/src/chat_api.rs
+new file mode 100644
+index 00000000..e6e2046f
+--- /dev/null
++++ b/desktop/app/src/chat_api.rs
+@@ -0,0 +1,209 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++//! `/v1/chat/*` of the local automation API (see `docs/api.md`): the chat
++//! with a paired device, for other local tools. `GET /v1/chat` returns the
++//! notes and the files that went between the two (oldest first) and can wait
++//! for news like the notifications feed; `send`, `edit` and `delete` do what
++//! the Chat page does. Files are sent with `POST /v1/send` (`paths`).
++
++use std::{
++    collections::HashMap,
++    sync::{OnceLock, atomic::AtomicU64},
++    time::Duration,
++};
++
++use nectarlink_core::{DeviceId, LinkState};
++use serde::Deserialize;
++use serde_json::{Value, json};
++use tokio::sync::watch;
++
++use crate::{bridge::chat as chat_model, chat, core_host};
++
++type Reply = (u16, &'static str, Value);
++
++/// The longest a chat request may wait for news.
++const MAX_WAIT_SECS: u64 = 55;
++const DEFAULT_LIMIT: u32 = 100;
++const MAX_LIMIT: u32 = 500;
++
++static REVISION: OnceLock<watch::Sender<u64>> = OnceLock::new();
++static SUBSCRIBED: AtomicU64 = AtomicU64::new(0);
++
++/// A counter that goes up with every change to a chat, a device or its link.
++fn revision() -> &'static watch::Sender<u64> {
++    let tx = REVISION.get_or_init(|| watch::channel(1).0);
++    if SUBSCRIBED.swap(1, std::sync::atomic::Ordering::AcqRel) == 0 {
++        let tx = tx.clone();
++        #[cfg(not(test))]
++        core_host::host().hub.subscribe(
++            crate::state::Changes::TIMELINE
++                | crate::state::Changes::DEVICES
++                | crate::state::Changes::CAPABILITIES
++                | crate::state::Changes::STATUS,
++            move || {
++                tx.send_modify(|v| *v += 1);
++                true
++            },
++        );
++        #[cfg(test)]
++        drop(tx);
++    }
++    tx
++}
++
++fn ok() -> Reply {
++    (200, "OK", json!({ "ok": true }))
++}
++
++fn bad(error: &str) -> Reply {
++    (400, "Bad Request", json!({ "ok": false, "error": error }))
++}
++
++fn not_found(error: &str) -> Reply {
++    (404, "Not Found", json!({ "ok": false, "error": error }))
++}
++
++#[derive(Deserialize, Default)]
++struct Payload {
++    #[serde(default)]
++    device: Option<String>,
++    #[serde(default, rename = "noteId")]
++    note_id: String,
++    #[serde(default)]
++    text: String,
++}
++
++fn parse<T: for<'de> Deserialize<'de> + Default>(body: &[u8]) -> Result<T, Reply> {
++    if body.iter().all(u8::is_ascii_whitespace) {
++        return Ok(T::default());
++    }
++    serde_json::from_slice(body).map_err(|_| bad("invalid_json"))
++}
++
++/// The device asked for, else the first online one, else the first paired one.
++fn resolve(requested: Option<&str>) -> Option<DeviceId> {
++    if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
++        return id.parse().ok();
++    }
++    core_host::host().hub.read(|s| {
++        s.devices
++            .iter()
++            .find(|d| matches!(d.link, LinkState::Online { .. }))
++            .or_else(|| s.devices.first())
++            .map(|d| d.id)
++    })
++}
++
++/// The chat with `peer`: `limit` latest items, oldest first.
++fn chat_json(peer: DeviceId, limit: u32) -> Value {
++    let (name, online) = core_host::host().hub.read(|s| {
++        let online = s.device(&peer).is_some_and(|d| matches!(d.link, LinkState::Online { .. }));
++        (s.name_of(&peer).unwrap_or_default(), online)
++    });
++    let (items, has_more) = chat_model::api_items(peer, limit).unwrap_or_default();
++    json!({
++        "ok": true,
++        "revision": *revision().borrow(),
++        "device": peer.to_string(),
++        "deviceName": name,
++        "online": online,
++        "supported": chat_model::api_supported(peer),
++        "hasMore": has_more,
++        "items": items,
++    })
++}
++
++/// Waits (up to `wait` seconds) until the revision moves past `since`.
++async fn wait_for_news(since: u64, wait: u64) {
++    let mut rx = revision().subscribe();
++    let _ =
++        tokio::time::timeout(Duration::from_secs(wait.min(MAX_WAIT_SECS)), rx.wait_for(|rev| *rev != since))
++            .await;
++}
++
++/// Sends a note and answers once it went or failed.
++async fn send(peer: DeviceId, text: String) -> Reply {
++    if text.trim().is_empty() {
++        return bad("empty_text");
++    }
++    let (tx, rx) = tokio::sync::oneshot::channel();
++    chat::send(peer, text, move |failed| {
++        let _ = tx.send(failed);
++    });
++    match tokio::time::timeout(Duration::from_secs(20), rx).await {
++        Ok(Ok(None)) => ok(),
++        Ok(Ok(Some(text))) => (502, "Bad Gateway", json!({ "ok": false, "error": "not_sent", "text": text })),
++        _ => (504, "Gateway Timeout", json!({ "ok": false, "error": "timeout" })),
++    }
++}
++
++/// Handles a `/v1/chat...` request, or `None` if the path isn't one of ours.
++pub async fn route(method: &str, path: &str, query: &HashMap<String, String>, body: &[u8]) -> Option<Reply> {
++    let sub = path.strip_prefix("/v1/chat")?;
++    let sub = sub.trim_end_matches('/');
++    Some(match (method, sub) {
++        ("GET", "") => {
++            let Some(peer) = resolve(query.get("device").map(String::as_str)) else {
++                return Some(not_found("no_device"));
++            };
++            let limit = query
++                .get("limit")
++                .and_then(|v| v.parse::<u32>().ok())
++                .unwrap_or(DEFAULT_LIMIT)
++                .clamp(1, MAX_LIMIT);
++            if let (Some(since), Some(wait)) = (
++                query.get("since").and_then(|v| v.parse::<u64>().ok()),
++                query.get("wait").and_then(|v| v.parse::<u64>().ok()),
++            ) && wait > 0
++                && since == *revision().borrow()
++            {
++                wait_for_news(since, wait).await;
++            }
++            (200, "OK", chat_json(peer, limit))
++        }
++        ("POST", "/send") => match parse::<Payload>(body) {
++            Ok(p) => match resolve(p.device.as_deref()) {
++                Some(peer) => send(peer, p.text).await,
++                None => not_found("no_device"),
++            },
++            Err(e) => e,
++        },
++        ("POST", "/edit") => match parse::<Payload>(body) {
++            Ok(p) if p.note_id.is_empty() => bad("missing_note_id"),
++            Ok(p) if p.text.trim().is_empty() => bad("empty_text"),
++            Ok(p) => match resolve(p.device.as_deref()) {
++                Some(peer) => {
++                    chat::edit(peer, p.note_id, p.text);
++                    ok()
++                }
++                None => not_found("no_device"),
++            },
++            Err(e) => e,
++        },
++        ("POST", "/delete") => match parse::<Payload>(body) {
++            Ok(p) if p.note_id.is_empty() => bad("missing_note_id"),
++            Ok(p) => match resolve(p.device.as_deref()) {
++                Some(peer) => {
++                    chat::delete(peer, p.note_id);
++                    ok()
++                }
++                None => not_found("no_device"),
++            },
++            Err(e) => e,
++        },
++        _ => not_found("unknown_endpoint"),
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn unknown_paths_are_not_ours() {
++        assert!(route("GET", "/v1/other", &HashMap::new(), b"").await.is_none());
++        let reply = route("POST", "/v1/chat/edit", &HashMap::new(), b"{\"text\":\"x\"}").await;
++        assert_eq!(reply.map(|r| r.0), Some(400), "an edit needs a note ID");
++        let reply = route("POST", "/v1/chat/delete", &HashMap::new(), b"not json").await;
++        assert_eq!(reply.map(|r| r.0), Some(400));
++    }
++}
 diff --git a/desktop/app/src/local_api.rs b/desktop/app/src/local_api.rs
-index e72590ed..595aa8b7 100644
+index e72590ed..572dba47 100644
 --- a/desktop/app/src/local_api.rs
 +++ b/desktop/app/src/local_api.rs
 @@ -48,6 +48,8 @@ pub const TOKEN_FILE_NAME: &str = "api-token.json";
@@ -212,7 +474,7 @@ index e72590ed..595aa8b7 100644
          return Ok(());
      };
  
-@@ -503,6 +509,11 @@ fn resolve_target_device(requested: Option<&str>) -> Option<DeviceId> {
+@@ -503,6 +509,16 @@ fn resolve_target_device(requested: Option<&str>) -> Option<DeviceId> {
  }
  
  async fn route_request(req: HttpRequest) -> (u16, &'static str, Value) {
@@ -221,14 +483,27 @@ index e72590ed..595aa8b7 100644
 +    {
 +        return reply;
 +    }
++    if let Some(reply) =
++        crate::chat_api::route(req.method.as_str(), req.path.as_str(), &req.query, &req.body).await
++    {
++        return reply;
++    }
      match (req.method.as_str(), req.path.as_str()) {
          ("GET", "/v1/devices") => handle_get_devices(),
          ("POST", "/v1/send") => handle_post_send(&req.body).await,
 diff --git a/desktop/app/src/main.rs b/desktop/app/src/main.rs
-index 12338521..348ae298 100644
+index 12338521..2f0c5279 100644
 --- a/desktop/app/src/main.rs
 +++ b/desktop/app/src/main.rs
-@@ -49,6 +49,7 @@ mod mirror;
+@@ -20,6 +20,7 @@ mod call_audio;
+ mod call_audio_test;
+ mod calls;
+ mod chat;
++mod chat_api;
+ mod clipboard;
+ mod command_palette;
+ mod continuity_camera;
+@@ -49,6 +50,7 @@ mod mirror;
  mod new_settings;
  mod notification_store;
  mod notifications;
@@ -911,13 +1186,32 @@ index 00000000..d5c7eac9
 +    }
 +}
 diff --git a/docs/api.md b/docs/api.md
-index cdb34192..24a424cc 100644
+index cdb34192..250f2bbf 100644
 --- a/docs/api.md
 +++ b/docs/api.md
-@@ -314,6 +314,58 @@ answer within 5 seconds leaves its SMS out.
+@@ -314,6 +314,77 @@ answer within 5 seconds leaves its SMS out.
  
  ---
  
++### Chat
++
++The chat with a paired device: the notes written in the Chat page and the files, photos and recordings that went between the two,
++oldest first. Needs the device's app to take chat notes (`supported`). Every call takes an optional `device` (the device ID; the first
++online one if left out).
++
++- `GET /v1/chat?device=&limit=&since=&wait=` returns `{ ok, revision, device, deviceName, online, supported, hasMore, items }`.
++  `limit` is 1 to 500 (default 100) and returns the newest ones. With `since` (the `revision` last seen) and `wait` (seconds, up to 55)
++  the call returns at once when something changed and otherwise waits for news. An item is
++  `{ entryId, kind, noteId, text, incoming, timestamp, title, size, thumbUrl, media, mediaUrl, path, itemCount, canOpen }`:
++  `kind` is `note`, `file`, `photo` or `recording`; `timestamp` is in seconds; `incoming` is true when the other device sent it; a note
++  has `text` and a `noteId`, an attachment has `title`, `size` and its `path` on this PC; `media` is `image` or `video` when it can be
++  shown in place (`mediaUrl` is its `file:` URL).
++- `POST /v1/chat/send` with `{ "device", "text" }` sends a note (up to 8192 characters). `502 not_sent` when it did not go, with the text
++  back in `text`.
++- `POST /v1/chat/edit` with `{ "device", "noteId", "text" }` changes a note this PC sent; `POST /v1/chat/delete` with `{ "device",
++  "noteId" }` deletes a note here and on the device.
++- Files go with `POST /v1/send` and `paths`.
++
 +### Notifications
 +
 +Everything the app's Notifications section does. The rows come from the same builder as the app's own feed, so

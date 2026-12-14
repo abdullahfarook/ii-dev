@@ -8,6 +8,9 @@ phone notifications, so this folder builds a patched copy that does. The widget 
 - New module `desktop/app/src/notifications_api.rs`: `GET /v1/notifications` (live feed, groups, Live Updates, long poll with `since`/`wait`),
   `POST .../action` (reply and the app's own buttons), `dismiss`, `dismiss-group`, `clear`, `undo`, `toggle-group`, history (+ search, clear),
   per-app rules, `copy-code`, `open-app`. The rows come from the same builder as NectarLink's own feed. Documented in `docs/api.md` of the fork.
+- New module `desktop/app/src/chat_api.rs`: `GET /v1/chat` (the chat with the phone: notes and files, oldest first, long poll with
+  `since`/`wait`), `POST /v1/chat/send`, `edit`, `delete`. Files go with the existing `POST /v1/send`. It reads the same rows as the app's
+  Chat page (`bridge/chat.rs` got `api_items`).
 - The dismiss code moved from the Qt bridge into `notifications.rs`, so the window and the API share it. A request may now last up to 65 s
   (the feed waits for news); reading the request is still limited to 5 s.
 - Tests: `cargo test -p nectarlink-desktop notifications` (needs Qt 6.12 + Rust).
