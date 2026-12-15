@@ -362,6 +362,18 @@ FocusScope {
                     // a card that was swiped but not removed (ongoing, or the clear failed) comes back; removed ones are gone by then
                     Timer { id: unswipe; interval: 1000; onTriggered: { swipeOut.stop(); sw.x = 0; ni.opacity = 1 } }
                 }
+                // Wheel scrolling done here, above the cards: a card's own inner Flickable (action buttons) or the delayed
+                // StyledListView wheel area could swallow the wheel, so the feed never scrolled. NoButton: clicks pass through.
+                MouseArea {
+                    anchors.fill: parent
+                    z: 100
+                    acceptedButtons: Qt.NoButton
+                    onWheel: wheel => {
+                        const max = Math.max(0, feedView.contentHeight - feedView.height)
+                        feedView.contentY = Math.max(0, Math.min(max, feedView.contentY - wheel.angleDelta.y * 0.8))
+                        wheel.accepted = true
+                    }
+                }
             }
             // empty states
             Item {
