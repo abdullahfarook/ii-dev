@@ -264,6 +264,7 @@ FocusScope {
                 IconBtn { symbol: pn.store.doneAction === "ring" ? "check" : "notifications_active"; tip: qsTr("Find phone"); enabled: pn.store.phoneOnline; onClicked: pn.store.quick("ring") }
                 Item { Layout.fillWidth: true }
                 IconBtn { visible: pn.store.historyEnabled && pn.store.historyCount > 0; symbol: "history"; tip: qsTr("Notification history (last 24 hours)"); onClicked: pn.mode = "history" }
+                IconBtn { symbol: pn.store.muted ? "notifications_off" : "notifications"; tip: pn.store.muted ? qsTr("Muted on this PC (click to unmute)") : qsTr("Mute all phone notifications on this PC"); onClicked: pn.store.setMuted(!pn.store.muted) }
                 IconBtn { symbol: "tune"; tip: qsTr("App rules"); onClicked: pn.openRules("", "") }
                 IconBtn { symbol: "open_in_new"; tip: qsTr("Open NectarLink"); onClicked: { Quickshell.execDetached([pn.store.helper, "open"]); pn.closeRequested() } }
             }

@@ -37,6 +37,28 @@ Window {
         }
         return "https://www.google.com/search?q=" + encodeURIComponent(q).replace(/%20/g, "+")
     }
+    property string imgQuery: ""
+    property bool imgPending: false
+    readonly property string imgFile: "file://" + (Qt.application.arguments.filter(a => a.indexOf("imgfile=") === 0)[0] ?? "imgfile=/dev/null").slice(8)
+    // Pasted image: open google.com, paste the picture into its search box (it attaches like a real paste), add the text, press AI Mode
+    function image(q) { lastQ = "image " + q; imgQuery = q; imgPending = true; revealed = false; view.url = "https://www.google.com/" }
+    function uploadImage() {
+        imgPending = false
+        var x = new XMLHttpRequest(); x.open("GET", imgFile, false); var b = ""
+        try { x.send(); b = x.responseText.trim() } catch (e) { emit("failed"); return }
+        view.runJavaScript("(function(){var s=atob('" + b + "'),u=new Uint8Array(s.length);for(var i=0;i<s.length;i++)u[i]=s.charCodeAt(i);"
+            + "var dt=new DataTransfer();dt.items.add(new File([u],'image.png',{type:'image/png'}));"
+            + "var U={s:0,d:0},F=window.fetch;window.fetch=function(a){var u=String(a&&a.url||a),up=u.indexOf('crupload')>=0;if(up)U.s++;var r=F.apply(this,arguments);if(up)r.then(function(){U.d++},function(){U.d++});return r};"  // counts Google's picture upload requests
+            + "var t=document.querySelector('textarea.gLFyf');if(!t)return;t.focus();"
+            + "t.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));"
+            + "var q=" + JSON.stringify(imgQuery) + ",n=0,iv=setInterval(function(){n++;"
+            + "if((document.querySelector('[aria-label=\"Remove file attachment\"]')&&U.s>0&&U.d>=U.s&&n>8)||n>300){"  // attached AND uploaded (or 30 s)
+            + "if(q){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,q);t.dispatchEvent(new InputEvent('input',{bubbles:true,data:q,inputType:'insertText'}))}"
+            + "setTimeout(function(){var b=[].find.call(document.querySelectorAll('button'),function(b){return b.getAttribute('aria-label')==='AI Mode'});"
+            + "var ev=function(el,n){el.dispatchEvent(new MouseEvent(n,{bubbles:true,cancelable:true,view:window}))};"
+            + "if(b){['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(n){ev(b,n)})}"
+            + "setTimeout(function(){if(location.pathname==='/'){var f=t.form;t.focus();var k={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true};t.dispatchEvent(new KeyboardEvent('keydown',k));t.dispatchEvent(new KeyboardEvent('keyup',k));if(f&&location.pathname==='/')setTimeout(function(){if(location.pathname==='/')f.requestSubmit?f.requestSubmit():f.submit()},800)}},1500)},800);clearInterval(iv)}},100)})()")
+    }
     function goto(u) { lastQ = u; revealed = false; view.url = u }
     function show(q) {
         if (q === "") {
@@ -61,6 +83,7 @@ Window {
             if (revealed) { emit("shown"); emit("done"); emit("url " + view.url.toString()); emit("nav " + (view.canGoBack ? 1 : 0) + " " + (view.canGoForward ? 1 : 0)) }
             else goto(a)
         }
+        else if (c === "image") { win.visible = true; image(a.indexOf("\t") >= 0 ? a.split("\t").slice(1).join("\t") : a) }
         else if (c === "goto") { win.visible = true; goto(a) }  // reopened: map again (hidden by the panel closing)
         else { win.visible = true; show(a) }
     }
@@ -136,6 +159,7 @@ Window {
         onNewWindowRequested: (req) => { if (win.altDown) win.external(req.requestedUrl); else view.url = req.requestedUrl }  // target=_blank / window.open: same view unless Ctrl/Alt held
 
         onLoadingChanged: (r) => {
+            if (win.imgPending && r.status === WebEngineLoadingInfo.LoadSucceededStatus && url.toString().indexOf("google.com/") >= 0) { win.uploadImage(); return }
             if (!win.lastQ) return
             if (r.status === WebEngineLoadingInfo.LoadStartedStatus) win.emit("loading")
             else {
@@ -145,6 +169,7 @@ Window {
             win.emit("nav " + (view.canGoBack ? 1 : 0) + " " + (view.canGoForward ? 1 : 0))
         }
         onLoadProgressChanged: if (win.lastQ) {
+            if (win.imgPending && loadProgress >= 100 && url.toString().indexOf("google.com/") >= 0) { win.uploadImage(); return }
             win.emit("progress " + loadProgress)
             // Google's load event can lag seconds behind 100% progress: reveal at 100% instead of waiting for it
             if (loadProgress >= 100 && !win.revealed) { win.revealed = true; win.emit("shown"); win.emit("done") }

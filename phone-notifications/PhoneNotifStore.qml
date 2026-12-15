@@ -324,9 +324,39 @@ Item {
         id: rulesProc
         command: [root.helper, "rules"]
         stdout: StdioCollector {
-            onStreamFinished: { try { const j = JSON.parse(text); if (j.ok) { root.rulesApps = j.apps; root.historyEnabled = j.historyEnabled; } } catch (e) {} }
+            onStreamFinished: { try { const j = JSON.parse(text); if (j.ok) { root.rulesApps = j.apps; root.historyEnabled = j.historyEnabled; root.muteCatchUp(); } } catch (e) {} }
         }
     }
+    // ---- mute all (PC only): every app that shows pop-ups is set to "No pop-ups"; the old rules are kept in a file and put back on unmute.
+    // The phone itself is untouched. Apps that show up while muted are caught on the next rules load.
+    property bool muted: false
+    property var mutedSaved: ({})      // app -> rule before the mute
+    readonly property string muteFile: Quickshell.env("HOME") + "/.local/state/phone-notifications-mute.json"
+    FileView {
+        id: muteStore
+        path: root.muteFile
+        printErrors: false
+        onLoaded: { try { const j = JSON.parse(text()); root.mutedSaved = j.apps || ({}); root.muted = j.muted === true; } catch (e) {} }
+    }
+    function saveMute() { muteStore.setText(JSON.stringify({ "muted": muted, "apps": mutedSaved })); }
+    function muteCatchUp() {
+        if (!muted) return;
+        const saved = Object.assign({}, mutedSaved);
+        let changed = false;
+        for (const a of rulesApps) if (a.rule === "show") { saved[a.app] = "show"; setRule(a.app, "quiet"); changed = true; }
+        if (changed) { mutedSaved = saved; saveMute(); }
+    }
+    function setMuted(on) {
+        if (on === muted) return;
+        muted = on;
+        if (on) { mutedSaved = ({}); muteCatchUp(); }
+        else {
+            for (const app in mutedSaved) setRule(app, mutedSaved[app]);
+            mutedSaved = ({});
+        }
+        saveMute();
+    }
+    onAppListChanged: if (muted) loadRules()
     function setRule(app, rule) {
         post("rules", { "app": app, "rule": rule });
         rulesApps = rulesApps.map(a => a.app === app ? Object.assign({}, a, { "rule": rule }) : a);

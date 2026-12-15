@@ -69,10 +69,30 @@ WidgetBase {
         readonly property int browserX: 5
         readonly property int browserY: 86
 
+        // Pasted image (Ctrl+V with an image in the clipboard): kept as a chip in the field; Enter uploads it to Google Lens with the typed text
+        readonly property string pasteFile: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/gsearch-paste.png"
+        property bool hasImage: false
+        property int imageRev: 0
+        function pasteOrImage() { if (!pasteProc.running) pasteProc.running = true }
+        Process {
+            id: pasteProc
+            command: ["sh", "-c", "wl-paste -l 2>/dev/null | grep -q '^image/' && wl-paste --type image/png > \"$1\" && [ -s \"$1\" ]", "sh", gq.pasteFile]
+            onExited: (code) => {
+                if (code === 0) { gq.hasImage = true; gq.imageRev++ }
+                else input.paste()
+                input.forceActiveFocus()
+            }
+        }
         function go(text) { // search/open `text` (Enter or picking a suggestion); typing alone never searches
             const q = (text ?? query).trim();
-            if (q === "") return;
+            if (q === "" && !hasImage) return;
             suggestOpen = false;
+            if (hasImage) { // image (+ text): Google Lens
+                if (!browserShown) loading = true;
+                Quickshell.execDetached([bin, "image", pasteFile + "\t" + q]);
+                if (q !== "") { target.memQuery = q }
+                return;
+            }
             target.memQuery = q;
             target.history = [q].concat(target.history.filter(h => h.toLowerCase() !== q.toLowerCase())).slice(0, 50);
             target.saveHistory();
@@ -438,6 +458,32 @@ WidgetBase {
                             RotationAnimator on rotation { running: gq.loading; from: 0; to: 360; duration: 900; loops: Animation.Infinite }
                         }
                     }
+                    ClippingRectangle { // pasted image chip: rounded thumbnail, a scrim with a close icon on hover (Material style)
+                        visible: gq.hasImage
+                        implicitWidth: 28; implicitHeight: 28   // same size as the clear button
+                        radius: 10
+                        color: Appearance.colors.colLayer3
+                        border.width: 1
+                        border.color: Appearance.colors.colOutlineVariant
+                        Image {
+                            id: pic
+                            anchors.fill: parent
+                            source: gq.hasImage ? "file://" + gq.pasteFile + "?" + gq.imageRev : ""
+                            fillMode: Image.PreserveAspectCrop
+                            sourceSize.height: 136
+                            cache: false
+                            asynchronous: true
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            color: Appearance.colors.colScrim
+                            opacity: chipMa.containsMouse ? 0.55 : 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                            MaterialSymbol { anchors.centerIn: parent; text: "close"; iconSize: 18; color: "white" }
+                        }
+                        MouseArea { id: chipMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { gq.hasImage = false; input.forceActiveFocus() } }
+                        StyledToolTip { text: "Remove image"; visible: chipMa.containsMouse }
+                    }
                     StyledTextInput {
                         id: input
                         focus: true
@@ -459,6 +505,10 @@ WidgetBase {
                             if (gq.suggestions.length > 0) gq.sel = Math.min(gq.sel + 1, gq.suggestions.length - 1);
                         }
                         Keys.onUpPressed: gq.sel = Math.max(gq.sel - 1, -1)
+                        Keys.onPressed: (e) => {
+                            if ((e.key === Qt.Key_V && (e.modifiers & Qt.ControlModifier)) || (e.key === Qt.Key_Insert && (e.modifiers & Qt.ShiftModifier))) { e.accepted = true; gq.pasteOrImage() }
+                            else if (e.key === Qt.Key_Backspace && input.text === "" && gq.hasImage) { e.accepted = true; gq.hasImage = false }
+                        }
                         Keys.onReturnPressed: {
                             const pick = gq.sel >= 0 ? gq.suggestions[gq.sel] : null;
                             if (pick) { programmatic = true; text = pick; programmatic = false; gq.go(pick) } else gq.go()
@@ -466,17 +516,17 @@ WidgetBase {
                         StyledText {
                             visible: input.text === ""
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Search Google…"
+                            text: gq.hasImage ? "Add text…" : "Search Google…"
                             color: Appearance.colors.colSubtext
                         }
                     }
                     RippleButton { // clear
-                        visible: input.text !== ""
+                        visible: input.text !== "" || gq.hasImage
                         implicitWidth: 28; implicitHeight: 28
                         buttonRadius: Appearance.rounding.full
                         colBackground: "transparent"
                         colBackgroundHover: Appearance.colors.colLayer2Hover
-                        onClicked: { input.text = ""; input.forceActiveFocus() }
+                        onClicked: { input.text = ""; gq.hasImage = false; input.forceActiveFocus() }
                         contentItem: MaterialSymbol {
                             horizontalAlignment: Text.AlignHCenter
                             text: "close"
