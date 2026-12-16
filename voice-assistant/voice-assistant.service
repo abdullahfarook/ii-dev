@@ -1,0 +1,14 @@
+[Unit]
+Description=Voice assistant: wake word listener
+After=pipewire.service
+
+[Service]
+ExecStart=%h/.local/share/voice-assistant/venv/bin/python %h/.local/share/voice-assistant/voice-assistant.py
+EnvironmentFile=-%h/.config/voice-assistant/env
+Restart=on-failure
+RestartSec=5
+Nice=10
+MemoryMax=300M
+
+[Install]
+WantedBy=default.target

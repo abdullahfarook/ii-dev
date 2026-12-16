@@ -88,6 +88,8 @@ To add a new entry, follow [Adding a new app](#adding-a-new-app) at the bottom (
 | nvidia-broadcast-linux | NVIDIA Broadcast | `~/repos/nvidia-broadcast-linux` | `cd ~/repos/nvidia-broadcast-linux && ./install.sh` |
 | GitButler | Git client | `~/.local/share/com.gitbutler.app` | vendor download (no record kept) |
 | Postman MCP server | MCP server for Postman | `~/.local/share/mcp/postman-mcp-server-minimal` | manual |
+| Passenger IDE | free .NET / C# IDE (v0.5.6, added 2026-12-16; command is `passenger-ide`) | `~/.local/opt/passenger`, `~/.local/bin/passenger-ide` | download `Passenger-linux-x64.tar.gz` from https://github.com/Zaneris/passenger/releases, unpack, `sh passenger/install.sh` (no root; `--uninstall` removes) |
+| voice-assistant venv | wake word + speech to text + voice (openwakeword, faster-whisper, piper-tts; added 2026-12-16) | `~/.local/share/voice-assistant` | `voice-assistant/install.sh` |
 | ii (illogical-impulse) | the desktop itself | `~/.config/quickshell/ii` | `curl -fsSL https://ii.clsty.link/get \| bash` |
 
 ## Flatpak
@@ -103,6 +105,8 @@ To add a new entry, follow [Adding a new app](#adding-a-new-app) at the bottom (
 | `localdb-wine`, `localdb-wine-build` | patched Wine + LocalDB | built in `~/repos/localdb-wine` |
 | `ghashange/sendgrid-mock:1.12.0` | SendGrid mock | `docker pull ghashange/sendgrid-mock:1.12.0` |
 | `python:3.12-alpine`, `debian:trixie`, `alpine:edge` | base images | `docker pull <image>` |
+| VODKA 0.7.1 (Linux launcher) | GTA VI compatibility layer; extracted to `~/apps/vodka-0.7.1/vodka` | `gh release download v0.7.1 -R skuza-oss/vodka -p vodka-linux-x86_64.tar.gz` then `tar xzf` (check SHA256SUMS.txt); see `vodka-linux/` |
+| VODKA runtimes (DLSS 310.9.16, Streamline 2.14.16, FSR 2.4.0) | optional upscaler / frame-gen DLLs in the VODKA folder | `vodka-linux/get-runtimes.sh` (needs `powershell-bin`) |
 
 ## Adding a new app
 

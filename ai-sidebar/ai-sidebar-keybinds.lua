@@ -2,6 +2,8 @@
 -- Left AI sidebar: native shell panel, or a kitty window with Claude Code / Codex (Settings -> Services -> AI).
 for _, key in ipairs({ "A", "B", "O" }) do
     hl.unbind("SUPER + " .. key)
+    -- Separate bind on purpose: tells the shell another key was pressed with SUPER, so releasing SUPER does not also open the search overview
+    hl.bind("SUPER + " .. key, hl.dsp.global("quickshell:searchToggleReleaseInterrupt"))
     hl.bind("SUPER + " .. key, hl.dsp.exec_cmd("~/.config/hypr/custom/ai-sidebar.sh"), { description = "Shell: Toggle left sidebar / AI terminal" })
 end
 hl.window_rule({ match = { class = "^(ai-sidebar)$" }, float = true })
