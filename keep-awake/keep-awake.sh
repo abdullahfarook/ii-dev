@@ -1,18 +1,14 @@
 #!/usr/bin/env bash
-# Keep the laptop awake until the next reboot: no idle/sleep, and optionally no sleep on lid close.
-# Uses two transient user services, so nothing survives a reboot. Usage: keep-awake.sh on|off|status [--no-lid]
+# Keep the PC awake (no idle lock, no suspend) with a systemd inhibitor.
+# Usage: keep-awake on | off | toggle | status      Also ignores the lid switch. Ends at reboot.
 set -euo pipefail
-IDLE=keep-awake LID=keep-awake-lid
-hold() { # unit what why
-    systemctl --user is-active --quiet "$1" && return 0
-    systemd-run --user --quiet --unit="$1" --description="$3" \
-        systemd-inhibit --what="$2" --who="$1" --why="$3" --mode=block sleep infinity
-}
+PIDFILE=${XDG_RUNTIME_DIR:-/tmp}/keep-awake.pid
+running() { [[ -f $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 case "${1:-status}" in
-    on)  hold $IDLE idle:sleep "Keep awake until reboot: no idle or sleep"
-         [ "${2:-}" = "--no-lid" ] || hold $LID handle-lid-switch "Keep awake until reboot: ignore lid close"
-         echo "Awake until reboot (lid close ignored: $([ "${2:-}" = "--no-lid" ] && echo no || echo yes))" ;;
-    off) systemctl --user stop $IDLE $LID 2>/dev/null || true; echo "Back to normal sleep behaviour" ;;
-    status) for u in $IDLE $LID; do printf '%-16s %s\n' "$u" "$(systemctl --user is-active "$u" 2>/dev/null || true)"; done ;;
-    *) echo "usage: ${0##*/} on [--no-lid] | off | status" >&2; exit 2 ;;
+  on)  running || { setsid nohup systemd-inhibit --what=idle:sleep:handle-lid-switch --who=keep-awake --why="keep-awake script" sleep infinity >/dev/null 2>&1 & echo $! > "$PIDFILE"; }
+       echo "awake: on" ;;
+  off) running && kill "$(cat "$PIDFILE")"; rm -f "$PIDFILE"; echo "awake: off" ;;
+  toggle) running && exec "$0" off || exec "$0" on ;;
+  status) running && echo "awake: on" || echo "awake: off" ;;
+  *) echo "usage: $0 on|off|toggle|status" >&2; exit 2 ;;
 esac

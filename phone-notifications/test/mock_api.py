@@ -12,7 +12,7 @@ def n(key,app,name,title,text,**k):
     d.update(k); return d
 ITEMS=[
  n("live1","com.ride","Rides","Driver arriving","Toyota Corolla · 4 min",when=now-120000,live=dict(progress=60,max=100,indeterminate=False,chip="4 min",segments=[],points=[],chronometer=True,countdown=True,when=now+240000),ongoing=True),
- n("wa1","com.whatsapp","WhatsApp","Dure Kafian","H",when=now-5000,replyAction="0",replyLabel="Reply",actions=[dict(id="1",title="Mark as read")],replies=[dict(text="On my way",pending=False)]),
+ n("wa1","com.whatsapp","WhatsApp","Avengers Doomsday (8 messages)","Nasik: Abto lahore nh jarha",conversation=dict(title="Avengers Doomsday"),when=now-5000,replyAction="0",replyLabel="Reply",actions=[dict(id="1",title="Mark as read")],replies=[dict(text="On my way",pending=False)]),
  n("g1","com.google","Google","How-To Geek","I'm tired of AI companies calling their models open source when they aren't",when=now-3600000,actions=[dict(id="a",title="Interested"),dict(id="b",title="Not interested")]),
  n("m1","com.samsung.android.messaging","Messages","JazzCash","Use code 481516 to confirm. Muft Rs 80 ke liye tayar?",when=now-900000,otpCode="481516"),
  n("t1","com.telegram","Telegram","Ali","hey",when=now-300000,groupCount=3,groupIndex=0,groupSummary="Sara · Group chat",replyAction="r",replyLabel="Reply"),
@@ -65,7 +65,7 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         u=urlparse(self.path); q=parse_qs(u.query)
-        if u.path=="/v1/notifications":
+        if u.path=="/v1/notifications/feed":
             since=int(q.get("since",["0"])[0]); wait=int(q.get("wait",["0"])[0])
             if wait and since==STATE["rev"]:
                 with LOCK: LOCK.wait_for(lambda:STATE["rev"]!=since,timeout=min(wait,55))
@@ -92,6 +92,16 @@ class H(BaseHTTPRequestHandler):
         ln=int(self.headers.get("Content-Length","0")); body=self.rfile.read(ln).decode() if ln else "{}"
         with open(LOG,"a") as f: f.write(json.dumps(dict(path=self.path,body=json.loads(body or "{}")))+"\n")
         p=self.path; b=json.loads(body or "{}")
+        if p=="/v1/page":   # upstream's pages API: chats list, then one chat's messages
+            t=int(time.time()*1000)
+            if b.get("thread"):
+                rows=[("Mohsin 2","@~haroon pervez, @Abdullah, @Nasik chiniot Saturday ko 7 bje ka plan krna hai?",False,86400*1000+t%1000),
+                      ("Mohsin 2","@Bro k saath mera plan bn gya hai.",False,3600000*5),("Nasik chiniot","Krwa pta",False,3600000*2),
+                      ("Nasik chiniot","Abto lahore nh jarha",False,60000*30),("Me","ok, I will come",True,60000*10)]
+                items=[dict(id=str(i),title=w,subtitle=x,date=t-ago,outgoing=o) for i,(w,x,o,ago) in enumerate(rows)]
+                return self.send(dict(ok=True,items=items,more=False))
+            return self.send(dict(ok=True,items=[dict(id="chat:com.whatsapp:Avengers Doomsday",kind="chat",title="Avengers Doomsday",subtitle="x",appName="WhatsApp",date=t,unread=2,reply=True),
+                                                  dict(id="chat:com.whatsapp:Bro",kind="chat",title="Bro",subtitle="ok",appName="WhatsApp",date=t,unread=0,reply=True)],more=False))
         if p.startswith("/v1/chat/"):
             if p.endswith("/_incoming"):   # test only: the phone sent a note
                 CHAT["next"]+=1; CHAT["items"].append(note(CHAT["next"],b.get("text","incoming"),True,0)); chat_bump(); return self.send(dict(ok=True))

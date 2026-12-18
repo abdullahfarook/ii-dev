@@ -45,6 +45,10 @@ ShellRoot {
             function chip(label: string): bool { return win.click(pn, it => it.label !== undefined && it.label.indexOf(label) === 0 && typeof it.clicked === "function") }
             function image(i: int): void { pn.lightbox = win.card(i).imageUrl }
             function chat(): void { pn.mode = "chat" }
+            function openCard(i: int): void { win.card(i).openAppRequested() }
+            function threadState(): string { return JSON.stringify({ mode: pn.mode, title: st.threadTitle, id: st.threadId, err: st.threadError, n: st.thread.count, reply: st.threadReplyAction }) }
+            function threadType(text: string): void { pn.threadViewItem.input.text = text }
+            function threadSend(): void { pn.threadViewItem.send() }
             function chatState(): string {
                 const L = pn.chatViewItem.listView
                 return JSON.stringify({ mode: pn.mode, active: st.chatActive, rev: st.chatRev, count: st.chat.count, supported: st.chatSupported, editId: pn.chatViewItem.editId,

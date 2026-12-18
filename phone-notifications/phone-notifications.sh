@@ -39,7 +39,7 @@ enc() { jq -rn --arg v "$1" '$v|@uri'; }
 
 case "${1:-}" in
   feed)
-    if [ -n "${2:-}" ]; then api GET "/v1/notifications?since=$2&wait=50" "" 65; else api GET "/v1/notifications" "" 10; fi ;;
+    if [ -n "${2:-}" ]; then api GET "/v1/notifications/feed?since=$2&wait=50" "" 65; else api GET "/v1/notifications/feed" "" 10; fi ;;
   history) api GET "/v1/notifications/history?q=$(enc "${2:-}")" ;;
   rules) api GET "/v1/notifications/rules" ;;
   devices) api GET "/v1/devices" ;;
@@ -66,6 +66,7 @@ case "${1:-}" in
   chat-post) body="${3:-}"; [ -n "$body" ] || body="{}"; api POST "/v1/chat/${2#/}" "$body" "" ;;
   theme) api GET "/v1/notifications/theme" ;;
   post) body="${3:-}"; [ -n "$body" ] || body="{}"; api POST "/v1/notifications/${2#/}" "$body" ;;
+  page) api POST "/v1/page" "${2:-{\}}" 25 ;;   # upstream's pages API (messages: chats and their messages)
   copy) printf '%s' "${2:-}" | wl-copy ;;
   start)
     pgrep -x nectarlink-desk >/dev/null && exit 0

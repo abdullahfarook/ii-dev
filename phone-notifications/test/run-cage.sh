@@ -11,13 +11,13 @@ export XDG_RUNTIME_DIR=/run/user/1000/qtcage; mkdir -p "$XDG_RUNTIME_DIR" "$W"; 
 if [ "${1:-}" = stop ]; then pkill -f "cage -- qs -p $W/qscfg" || true; pkill -f "mock_ap[i].py" || true; exit 0; fi
 C="$W/qscfg"; rm -rf "$C"; mkdir -p "$C"
 for e in "$HOME"/.config/quickshell/ii/*; do n=$(basename "$e"); [ "$n" = shell.qml ] || ln -s "$e" "$C/$n"; done
-for f in PhoneNotifStore PhoneNotifPanel PhoneChatView; do cp "$HERE/../$f.qml" "$C/$f.qml"; done; cp -r "$HERE/../nectar" "$C/nectar"
+for f in PhoneNotifStore PhoneNotifPanel PhoneChatView PhoneThreadView; do cp "$HERE/../$f.qml" "$C/$f.qml"; done; cp -r "$HERE/../nectar" "$C/nectar"
 cp "$HERE/harness-shell.qml" "$C/shell.qml"
 ENVV=()
 if [ "${1:-}" = mock ]; then
   mkdir -p "$W/mock"; printf '{"port":53399,"token":"%s"}\n' "$(printf 'a%.0s' {1..64})" > "$W/mock/api-token.json"
   : > "$W/posts.log"; setsid nohup python3 -I "$HERE/mock_api.py" "$W/posts.log" >/dev/null 2>&1 < /dev/null &
-  ENVV=(NECTARLINK_DATA="$W/mock")
+  ENVV=(NECTARLINK_DATA="$W/mock" PHONE_NOTIF_HELPER="$HERE/../phone-notifications.sh")
 fi
 rm -f "$XDG_RUNTIME_DIR"/wayland-0*
 env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u DISPLAY "${ENVV[@]}" \

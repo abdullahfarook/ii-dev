@@ -26,7 +26,7 @@ import json, sys
 p = sys.argv[1]
 try: d = json.load(open(p))
 except Exception: d = {}
-want = {"localApiEnabled": True, "installUpdates": False}
+want = {"localApiEnabled": True, "localApiPrivate": True, "installUpdates": False}   # private: notifications and messages (chats in the widget)
 if any(d.get(k) != v for k, v in want.items()):
     d.update(want)
     json.dump(d, open(p, "w"), indent=2)

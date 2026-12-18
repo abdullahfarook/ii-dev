@@ -7,7 +7,7 @@ Q="$HOME/.config/quickshell/ii"; BAR="$Q/modules/ii/bar/BarContent.qml"
 BACKUP="$HOME/backups/phone-notifications/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BACKUP"; cp "$BAR" "$Q/modules/common/Config.qml" "$Q/modules/settings/BarConfig.qml" "$Q/services/TrayService.qml" "$BACKUP/"
 "$REPO/../widget-base/install.sh"   # shared panel behavior (WidgetBase.qml)
-for f in PhoneNotifButton PhoneNotifStore PhoneNotifPanel PhoneChatView; do
+for f in PhoneNotifButton PhoneNotifStore PhoneNotifPanel PhoneChatView PhoneThreadView; do
   [ -f "$Q/modules/ii/bar/$f.qml" ] && cp "$Q/modules/ii/bar/$f.qml" "$BACKUP/"
   install -Dm644 "$REPO/$f.qml" "$Q/modules/ii/bar/$f.qml"
 done

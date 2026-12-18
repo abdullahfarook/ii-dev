@@ -37,6 +37,10 @@ WidgetBase {
     property var times: ({})               // accountId -> lastMessageAt of each recent unread thread
     property var counts: ({})              // accountId -> number of unread threads that arrived after lastSeen (chip badge)
     property var fresh: ({})               // accountId -> true when unread mail arrived after lastSeen (chip shows a dot)
+    property var muted: ({})               // accountId -> true: mail still arrives, but no notifications and no new-mail counts
+    property string chipMenuId: ""         // account whose right-click menu is open ("" = none)
+    property real chipMenuX: 0
+    property real chipMenuY: 0
     property var _newestReqs: ({})         // request id -> accountId
     property int _reqId: 0
     property int _statusReqId: -1
@@ -168,10 +172,10 @@ WidgetBase {
     function closeThread() { selectedId = -1; currentThread = null; _threadReqId = -1; }
     function updateFresh() {
         const f = {};
-        for (const id in newest) f[id] = !!newest[id] && !!lastSeen[id] && Date.parse(newest[id]) > Date.parse(lastSeen[id]);
+        for (const id in newest) f[id] = !muted[id] && !!newest[id] && !!lastSeen[id] && Date.parse(newest[id]) > Date.parse(lastSeen[id]);
         fresh = f;
         const c = {};
-        for (const id in times) c[id] = !lastSeen[id] ? 0 : times[id].filter(t => Date.parse(t) > Date.parse(lastSeen[id])).length;
+        for (const id in times) c[id] = muted[id] || !lastSeen[id] ? 0 : times[id].filter(t => Date.parse(t) > Date.parse(lastSeen[id])).length;
         counts = c;
     }
     // Viewing one account (popup open, that chip selected) counts as a visit; the first run starts everything as seen
@@ -183,6 +187,26 @@ WidgetBase {
         if (!changed) return;
         lastSeen = ls;
         seenStore.setText(JSON.stringify(ls));
+        updateFresh();
+    }
+    // Mute = no desktop notifications (daemon notify rule on INBOX) and no counts/dots here. Mail itself is untouched.
+    readonly property string dbPath: Quickshell.env("HOME") + "/.local/share/dankmail/dankmail.db"
+    function _ruleSql(id, mute) {
+        return mute ? "INSERT INTO notify_rules(label,enabled,notify,sound,urgency,account_notify_rules) VALUES('INBOX',1,0,'','normal','" + id + "') ON CONFLICT(label,account_notify_rules) DO UPDATE SET notify=0;"
+                    : "DELETE FROM notify_rules WHERE label='INBOX' AND account_notify_rules='" + id + "';";
+    }
+    function syncRules() {   // make the daemon's rules match the saved mute list (also repairs them after a re-add)
+        let sql = "";
+        for (const a of accounts) sql += _ruleSql(a.id, !!muted[a.id]);
+        if (sql) Quickshell.execDetached(["sqlite3", "-cmd", ".timeout 3000", dbPath, sql]);
+    }
+    function toggleMute(id) {
+        if (id === "") return;
+        const m = Object.assign({}, muted);
+        if (m[id]) delete m[id]; else m[id] = true;
+        muted = m;
+        mutedStore.setText(JSON.stringify(m));
+        Quickshell.execDetached(["sqlite3", "-cmd", ".timeout 3000", dbPath, _ruleSql(id, !!m[id])]);
         updateFresh();
     }
     function setAccount(id) { accountFilter = id; markSeen(); limit = pageSize; localExhausted = false; olderNext = null; olderDone = false; closeThread(); refresh(); }
@@ -229,6 +253,7 @@ WidgetBase {
         if (msg.id === _accountsReqId && msg.result) {
             accounts = msg.result.accounts || msg.result;
             if (accountFilter !== "" && !accounts.some(a => a.id === accountFilter)) accountFilter = "";
+            if (mutedStore.loaded) syncRules();
             if (seenStore.loaded) {
                 markSeen();
                 const reqs = {};
@@ -256,7 +281,7 @@ WidgetBase {
     // Opening refreshes; closing (by any path) closes the thread and goes back to All accounts (the selection is not persisted)
     onOpenChanged: {
         if (open) { limit = pageSize; markSeen(); refresh(); }
-        else { closeThread(); rawHtml = ({}); htmlReady = false; threads = []; listLoading = false; limit = pageSize; localExhausted = false; if (accountFilter !== "") setAccount(""); }
+        else { closeThread(); rawHtml = ({}); htmlReady = false; threads = []; listLoading = false; limit = pageSize; localExhausted = false; chipMenuId = ""; if (accountFilter !== "") setAccount(""); }
     }
 
     Component.onCompleted: { Quickshell.execDetached(["mkdir", "-p", viewerDir]); cmdSocket.connected = true; }
@@ -268,6 +293,14 @@ WidgetBase {
         path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/quickshell/user/dankmail-seen.json"
         onLoaded: { try { root.lastSeen = JSON.parse(text()) || {}; } catch (e) { root.lastSeen = {}; } loaded = true; root.refresh(); }
         onLoadFailed: { loaded = true; root.refresh(); }   // first run: no file yet
+    }
+
+    FileView {
+        id: mutedStore
+        property bool loaded: false
+        path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/quickshell/user/dankmail-muted.json"
+        onLoaded: { try { root.muted = JSON.parse(text()) || {}; } catch (e) { root.muted = {}; } loaded = true; root.updateFresh(); root.syncRules(); }
+        onLoadFailed: loaded = true
     }
 
     Process {
@@ -369,7 +402,7 @@ WidgetBase {
         // WidgetBase contract for a custom layout: input only on the list card and, while a thread is open, the detail pane
         readonly property list<Item> panelMaskItems: detailOpen ? [panel, detail] : [panel]
         // Esc closes the open thread first, then (falls through to WidgetBase) the panel
-        Keys.onEscapePressed: event => { if (ml.detailOpen) root.closeThread(); else event.accepted = false }
+        Keys.onEscapePressed: event => { if (root.chipMenuId !== "") root.chipMenuId = ""; else if (ml.detailOpen) root.closeThread(); else event.accepted = false }
 
     StyledRectangularShadow { target: panel }
     StyledRectangularShadow { target: detail; visible: ml.detailOpen }
@@ -420,6 +453,31 @@ WidgetBase {
         border.width: 1
         border.color: Appearance.colors.colLayer0Border
         clip: true
+
+        MouseArea {  // click-away for the account menu
+            z: 20; anchors.fill: parent
+            visible: root.chipMenuId !== ""
+            acceptedButtons: Qt.AllButtons
+            onPressed: root.chipMenuId = ""
+        }
+        Rectangle {  // account right-click menu: choose Mute / Unmute
+            z: 21
+            visible: root.chipMenuId !== ""
+            x: Math.min(root.chipMenuX, panel.width - width - 8); y: root.chipMenuY
+            width: 220; height: 42; radius: Appearance.rounding.small
+            color: Appearance.m3colors.m3surfaceContainerHigh
+            border.width: 1; border.color: Appearance.colors.colLayer0Border
+            RippleButton {
+                anchors { fill: parent; margins: 4 }
+                buttonRadius: Appearance.rounding.small
+                onClicked: { root.toggleMute(root.chipMenuId); root.chipMenuId = ""; }
+                contentItem: RowLayout {
+                    spacing: 10
+                    MaterialSymbol { text: root.muted[root.chipMenuId] ? "notifications" : "notifications_off"; iconSize: 18; color: Appearance.colors.colOnLayer1 }
+                    StyledText { Layout.fillWidth: true; text: root.muted[root.chipMenuId] ? "Unmute notifications" : "Mute notifications"; color: Appearance.colors.colOnLayer1 }
+                }
+            }
+        }
 
         MouseArea {  // resize handle (bottom edge)
             z: 10
@@ -493,7 +551,7 @@ WidgetBase {
                 Layout.leftMargin: 12; Layout.rightMargin: 12; Layout.bottomMargin: 10
                 spacing: 6
                 Repeater {
-                    model: [{ "id": "", "label": "All", "icon": "inbox", "logo": "", "unread": 0, "fresh": false, "email": "All accounts" }].concat(root.accounts.map(a => ({ "id": a.id, "label": a.email.split("@")[0], "logo": a.type === "gmail" ? "gmail" : (a.type === "microsoft" || /(outlook|hotmail|live|msn)\./i.test(a.email)) ? "outlook" : "mail", "unread": root.counts[a.id] || 0, "fresh": !!root.fresh[a.id], "email": a.email })))
+                    model: [{ "id": "", "label": "All", "icon": "inbox", "logo": "", "unread": 0, "fresh": false, "email": "All accounts" }].concat(root.accounts.map(a => ({ "id": a.id, "label": a.email.split("@")[0], "logo": a.type === "gmail" ? "gmail" : (a.type === "microsoft" || /(outlook|hotmail|live|msn)\./i.test(a.email)) ? "outlook" : "mail", "unread": root.counts[a.id] || 0, "fresh": !!root.fresh[a.id], "muted": !!root.muted[a.id], "email": a.email })))
                     delegate: RippleButton {
                         id: chip
                         required property var modelData
@@ -505,6 +563,11 @@ WidgetBase {
                         buttonRadius: 16
                         toggled: root.accountFilter === modelData.id
                         onClicked: root.setAccount(modelData.id)
+                        altAction: () => {   // right click: open the menu under the chip
+                            if (modelData.id === "") return;
+                            const pt = chip.mapToItem(panel, 0, chip.height + 4);
+                            root.chipMenuX = pt.x; root.chipMenuY = pt.y; root.chipMenuId = modelData.id;
+                        }
                         readonly property color fg: Appearance.colors.colOnLayer1   // plain black/white like the other shell icons
                         colBackgroundToggled: Appearance.colors.colLayer2Active
                         colBackgroundToggledHover: Appearance.colors.colLayer2Active
@@ -522,6 +585,7 @@ WidgetBase {
                                 layer.enabled: true     // monochrome: tint the white glyph with the chip's text colour
                                 layer.effect: MultiEffect { colorization: 1; colorizationColor: chip.fg }
                             }
+                            MaterialSymbol { visible: chip.modelData.muted === true; text: "notifications_off"; iconSize: 14; color: chip.fg; opacity: 0.7 }
                             StyledText {
                                 visible: chip.expanded
                                 text: chip.modelData.email
@@ -543,7 +607,7 @@ WidgetBase {
                                 color: Appearance.colors.colOnPrimary
                             }
                         }
-                        StyledToolTip { text: chip.modelData.email + (chip.modelData.unread > 0 ? qsTr(" (%1 new)").arg(chip.modelData.unread) : "") }
+                        StyledToolTip { text: chip.modelData.email + (chip.modelData.muted === true ? qsTr(" (muted)") : chip.modelData.unread > 0 ? qsTr(" (%1 new)").arg(chip.modelData.unread) : "") + (chip.modelData.id !== "" ? qsTr("\nRight-click for options") : "") }
                     }
                 }
             }

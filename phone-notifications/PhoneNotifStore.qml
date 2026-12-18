@@ -16,7 +16,7 @@ Item {
     id: root
     visible: false
     property bool open: false           // the panel is shown (set by the button)
-    readonly property string helper: Quickshell.env("HOME") + "/.config/hypr/custom/phone-notifications.sh"
+    readonly property string helper: Quickshell.env("PHONE_NOTIF_HELPER") || (Quickshell.env("HOME") + "/.config/hypr/custom/phone-notifications.sh")   // the override is for tests
     property bool connected: false      // NectarLink's API answers
     property bool phoneOnline: false
     property string phoneName: ""
@@ -56,6 +56,87 @@ Item {
     function dismissGroup(deviceId, app) { post("dismiss-group", { "device": deviceId, "app": app }); }
     function toggleGroup(app) { post("toggle-group", { "app": app }); }
     function ruleOf(app) { const a = rulesApps.find(x => x.app === app); return a ? a.rule : "show"; }
+    // ---- a conversation of a messaging notification, read through NectarLink's own /v1/page (kind "chat") ----
+    property bool threadActive: false        // the panel shows the conversation: keep it fresh
+    property string threadTitle: ""
+    property string threadAppName: ""
+    property string threadDevice: ""
+    property string threadKey: ""            // the notification it was opened from: replies go through it
+    property string threadReplyAction: ""
+    property string threadId: ""
+    property string threadError: ""
+    property bool threadBusy: false
+    readonly property alias thread: threadModel
+    ListModel { id: threadModel }
+    function openThread(deviceId, key, appName, title, replyAction) {
+        threadDevice = deviceId; threadKey = key; threadAppName = appName; threadTitle = title; threadReplyAction = replyAction || "";
+        threadId = ""; threadError = ""; threadBusy = true; threadModel.clear();
+        threadStage("find");
+    }
+    function threadStage(stage) {
+        if (threadProc.running) return;
+        threadProc.stage = stage;
+        const req = stage === "find"
+            ? { "device": threadDevice, "page": "messages", "limit": 96 }
+            : { "device": threadDevice, "page": "messages", "thread": threadId, "offset": 0, "limit": 96 };
+        threadProc.command = [helper, "page", JSON.stringify(req)];
+        threadProc.running = true;
+    }
+    function threadFail(j) {
+        const e = j ? j.error : "offline";
+        threadError = e === "not_allowed" ? qsTr("Turn on “Notifications and messages” in NectarLink: Settings > Connection > Local automation API.")
+            : e === "chat_unavailable" ? qsTr("This conversation is not available any more.")
+            : e === "offline" || e === "unavailable" ? qsTr("The phone is offline.")
+            : qsTr("Could not load the conversation.");
+    }
+    Process {
+        id: threadProc
+        property string stage: "find"
+        stdout: StdioCollector {
+            onStreamFinished: {
+                let j = null;
+                try { j = JSON.parse(text); } catch (e) { j = null; }
+                root.threadBusy = false;
+                if (!j || !j.ok) { root.threadFail(j); return; }
+                root.threadError = "";
+                if (threadProc.stage === "find") {
+                    // titles carry a changing counter ("Group (8 messages)"): compare them without it, ignoring case
+                    const norm = t => (t || "").replace(/\s*\(\d+ (new )?messages?\)\s*$/i, "").trim().toLowerCase();
+                    const want = norm(root.threadTitle);
+                    let best = null;
+                    for (const it of j.items || []) {
+                        if (it.kind !== "chat" || (root.threadAppName && it.appName !== root.threadAppName)) continue;
+                        const have = norm(it.title);
+                        if (have === want && (!best || it.date > best.date)) best = it;
+                    }
+                    if (!best) { root.threadError = qsTr("This conversation is not in NectarLink’s Messages yet."); return; }
+                    root.threadTitle = best.title.replace(/\s*\(\d+ (new )?messages?\)\s*$/i, "");
+                    root.threadId = best.id;
+                    root.threadStage("read");
+                } else {
+                    const rows = (j.items || []).slice().sort((a, b) => a.date - b.date);
+                    threadModel.clear();
+                    let prev = 0;
+                    for (const m of rows) {
+                        threadModel.append({ "uid": String(m.id), "who": m.title || "", "text": m.subtitle || "", "when": Math.floor(m.date / 1000),
+                                             "outgoing": m.outgoing === true, "prev": prev });
+                        prev = Math.floor(m.date / 1000);
+                    }
+                }
+            }
+        }
+    }
+    Timer { interval: 4000; repeat: true; running: root.threadActive && root.threadId !== ""; onTriggered: root.threadStage("read") }
+    function replyThread(text) {
+        const t = (text || "").trim();
+        if (t === "" || threadReplyAction === "") return;
+        reply(threadDevice, threadKey, threadReplyAction, t);
+        threadModel.append({ "uid": "p" + Date.now(), "who": "", "text": t, "when": Math.floor(Date.now() / 1000), "outgoing": true,
+                             "prev": threadModel.count > 0 ? threadModel.get(threadModel.count - 1).when : 0 });
+        afterReply.restart();
+    }
+    Timer { id: afterReply; interval: 2500; onTriggered: root.threadStage("read") }
+
     function openApp(app, name) { post("open-app", { "app": app, "appName": name }); }
 
     // Rows go at once when dismissed; the next feed (a moment later) confirms or corrects it.
@@ -107,7 +188,8 @@ Item {
             "actions": JSON.stringify(it.actions || []), "replyAction": it.replyAction, "replyLabel": it.replyLabel,
             "ongoing": it.ongoing, "silent": it.silent === true, "replies": JSON.stringify(it.replies || []), "otpCode": it.otpCode,
             "live": it.live ? JSON.stringify(it.live) : "", "groupCount": it.groupCount, "groupIndex": it.groupIndex,
-            "groupExpanded": it.groupExpanded, "groupSummary": it.groupSummary
+            "groupExpanded": it.groupExpanded, "groupSummary": it.groupSummary,
+            "isChat": !!it.conversation   // a messaging notification: it has a conversation in NectarLink's Messages page
         };
     }
     function syncModel(model, rows, keyOf) {

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=inode/directory;
-Actions=openTerminal;openClaude;openVSCode;
+Actions=openTerminal;openClaude;openVSCode;openRSCode;
 X-KDE-Priority=TopLevel
 X-KDE-StartupNotify=false
 
@@ -19,3 +19,8 @@ Exec=kitty --directory %f claude
 Name=Open in VS Code
 Icon=vscode
 Exec=code %f
+
+[Desktop Action openRSCode]
+Name=Open in RSCode
+Icon=rscode
+Exec=/home/abdullah/apps/rscode/RSCode-1.150.0.1-linux-x64.AppImage %f
