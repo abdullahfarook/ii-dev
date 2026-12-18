@@ -60,6 +60,22 @@ case "${1:-}" in
     files=$(kdialog --title "Send files to phone" --getopenfilename "$HOME" --multiple --separate-output 2>/dev/null) || exit 0
     [ -n "$files" ] || exit 0
     api POST "/v1/send" "$(printf '%s\n' "$files" | jq -R . | jq -sc '{paths: .}')" ;;
+  paste-files) # Ctrl+V: files, images or videos in the clipboard go to the phone; exit 3 = nothing like that (plain text: paste normally)
+    types=$(wl-paste --list-types 2>/dev/null) || exit 3
+    if grep -qx 'text/uri-list' <<<"$types"; then
+      paths=$(wl-paste --type text/uri-list 2>/dev/null | tr -d '\r' | grep '^file://' | sed 's|^file://||' | while IFS= read -r u; do printf '%b\n' "${u//%/\\x}"; done)
+    elif grep -qx 'x-special/gnome-copied-files' <<<"$types"; then
+      paths=$(wl-paste --type x-special/gnome-copied-files 2>/dev/null | tr -d '\r' | grep '^file://' | sed 's|^file://||' | while IFS= read -r u; do printf '%b\n' "${u//%/\\x}"; done)
+    else
+      mime=$(grep -m1 -E '^(image|video|audio)/' <<<"$types") || exit 3
+      ext=${mime#*/}; ext=${ext%%+*}; [ "$ext" = jpeg ] && ext=jpg
+      dir="${XDG_CACHE_HOME:-$HOME/.cache}/phone-notifications/paste"; mkdir -p "$dir"
+      f="$dir/pasted-$(date +%Y%m%d-%H%M%S).$ext"
+      wl-paste --type "$mime" >"$f" 2>/dev/null && [ -s "$f" ] || exit 3
+      paths=$f
+    fi
+    [ -n "$paths" ] || exit 3
+    api POST "/v1/send" "$(printf '%s\n' "$paths" | jq -R . | jq -sc '{paths: .}')" ;;
   chat) # long poll like the feed: SINCE is the revision last seen
     lim="${3:-100}"
     if [ -n "${2:-}" ] && [ "${2:-0}" != "0" ]; then api GET "/v1/chat?limit=$lim&since=$2&wait=50" "" 65; else api GET "/v1/chat?limit=$lim" "" 10; fi ;;
@@ -94,5 +110,5 @@ case "${1:-}" in
   start-window) # like start, but with the window
     if [ -x "$BIN_PATCHED" ]; then setsid nohup "$BIN_PATCHED" >/dev/null 2>&1 < /dev/null &
     elif [ -x "$BIN_APPIMAGE" ]; then setsid nohup "$BIN_APPIMAGE" >/dev/null 2>&1 < /dev/null & fi ;;
-  *) echo "usage: $0 feed|history|rules|chat|chat-post|theme|devices|post|copy|start|open|mirror|ring|send-clipboard|send-files" >&2; exit 2 ;;
+  *) echo "usage: $0 feed|history|rules|chat|chat-post|theme|devices|post|copy|start|open|mirror|ring|send-clipboard|send-files|paste-files" >&2; exit 2 ;;
 esac

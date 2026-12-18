@@ -376,6 +376,14 @@ Item {
     function post2(cmd, path, obj) { Quickshell.execDetached([helper, cmd, path, JSON.stringify(obj)]); }
     function chatAttach() { if (!attachProc.running) attachProc.running = true; }   // choose files, they go to the phone (the panel stays open)
     Process { id: attachProc; command: [root.helper, "send-files"] }
+    // Ctrl+V: files/images in the clipboard go to the phone; nothing like that = pastePlain() (normal text paste)
+    signal pastePlain()
+    function pasteFiles() { if (!pasteProc.running) pasteProc.running = true; }
+    Process {
+        id: pasteProc
+        command: [root.helper, "paste-files"]
+        onExited: code => { if (code === 3) root.pastePlain(); else { root.chatRev = 0; root.pollChat(); } }
+    }
     function openFile(path) { if (path) Quickshell.execDetached(["xdg-open", path]); }
 
     // ---- history and rules (fetched on demand) ----

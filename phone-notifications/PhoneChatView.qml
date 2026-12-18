@@ -39,7 +39,8 @@ Item {
 
     Connections {
         target: cv.store
-        function onChatSendFailed(text) { field.text = text }   // not sent: the text goes back in the box
+        function onChatSendFailed(text) { field.text = text }
+        function onPastePlain() { if (field.activeFocus) field.paste() }   // not sent: the text goes back in the box
     }
 
     ColumnLayout {
@@ -290,6 +291,11 @@ Item {
                     focus: true
                     maximumLength: 8192
                     onAccepted: cv.sendNow()
+                    Keys.onPressed: event => {
+                        if ((event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier)) || (event.key === Qt.Key_Insert && (event.modifiers & Qt.ShiftModifier))) {
+                            cv.store.pasteFiles(); event.accepted = true
+                        }
+                    }
                     StyledText {
                         visible: field.text === ""
                         anchors.verticalCenter: parent.verticalCenter
